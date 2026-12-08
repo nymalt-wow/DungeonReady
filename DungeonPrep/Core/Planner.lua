@@ -423,8 +423,10 @@ local function BuildRoute(dungeons, level)
             if s.inside and inSet[s] and not firstInside[s.quest] then firstInside[s.quest] = s end
         end
         if next(firstInside) then
+            local de = ns.Entrance(d)
             local en = { type = "enter", dungeon = d, uid = d.key .. ":enter", deps = {}, run = 1,
-                place = d.entrance and Place(d.entrance.map, d.entrance.x, d.entrance.y, d.name .. " entrance") }
+                place = de and Place(de.map, de.x, de.y, d.name .. " entrance") }
+            if en.place then en.place.cave = de.cave end -- the portal is under ground
             for _, s in ipairs(d.steps) do
                 local fi = firstInside[s.quest]
                 if fi and not s.inside and s.phase == BEFORE and s.index < fi.index and inSet[canon[s]] then
@@ -727,7 +729,28 @@ local function AutoReplan(why)
     if ns.Guide and ns.Guide.dirtyLegs ~= nil then ns.Guide.dirtyLegs = true end
 end
 
+-- a quest you skipped and then took after all comes back into the route
+-- (skipQuest[q] = the quest state when you skipped it; true = not taken)
+local function CheckSkips()
+    local back = {}
+    for q, at in pairs(ns.cdb.skipQuest) do
+        local was = type(at) == "number" and at or 0
+        local st = Q.State(q)
+        if st >= 1 and st > was then back[#back + 1] = q end
+    end
+    if #back == 0 then return false end
+    for _, q in ipairs(back) do
+        ns.cdb.skipQuest[q] = nil
+        ns.Print("%s is back in the route - you took it after all.", ns.QuestTitle(q))
+    end
+    P.ResetDropped()
+    P:Replan()
+    return true
+end
+P.CheckSkips = CheckSkips
+
 function P:Refresh()
+    if CheckSkips() then return end
     local cur, idx = P.Current()
     if not cur then return end
     for i = idx + 1, #P.route do

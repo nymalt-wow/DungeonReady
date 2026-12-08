@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.10.0"
+ns.VERSION = "0.10.6"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"
@@ -44,6 +44,7 @@ local DB_DEFAULTS = {
     minimapAngle = 210,
     passes = {},       -- learned ways between zones: { a, b, map, x, y }
     caves = {},        -- [caveMapID] = { map, x, y }: learned cave entrances
+    portals = {},      -- [dungeonKey] = { map, x, y }: where you really walk into the dungeon
     -- settings (Options > AddOns > Dungeon Prep)
     showMinimap = true,     -- minimap button
     reopen = true,          -- open the guide again after login / reload if it was open
@@ -170,6 +171,23 @@ function ns.BuildData()
         table.insert(ns.dungeonOrder, d.key)
     end
     if ns.ApplyOverrides then ns.ApplyOverrides() end
+end
+
+-- where you walk into a dungeon: the learned portal, else the written entrance
+-- (often the mouth of the cave the portal is in)
+function ns.Entrance(d)
+    local seed = d and ns.PORTALS and ns.PORTALS[d.key]
+    local p = d and ns.db and ns.db.portals and ns.db.portals[d.key]
+    if p and p.map and p.x then
+        -- learned before we knew it was under ground: take that from the written one
+        if p.cave == nil and seed and seed.cave and p.map == seed.map
+            and math.abs(p.x - seed.x) < 3 and math.abs(p.y - seed.y) < 3 then
+            return { map = p.map, x = p.x, y = p.y, cave = seed.cave }
+        end
+        return p
+    end
+    if seed then return seed end
+    return d and d.entrance
 end
 
 function ns.QuestTitle(q, d)

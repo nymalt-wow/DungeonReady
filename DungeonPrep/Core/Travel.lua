@@ -166,6 +166,12 @@ function T:Init()
         end
     end)
     C_Timer.After(3, SeedAll)
+    -- passes learned with a continent for a zone (older versions)
+    local keep = {}
+    for _, p in ipairs(ns.db.passes or {}) do
+        if G.IsZone(p.a) and G.IsZone(p.b) then keep[#keep + 1] = p end
+    end
+    ns.db.passes = keep
     if C_Timer.NewTicker then
         C_Timer.NewTicker(1, function()
             local ok, err = pcall(T.Sample)
@@ -183,6 +189,7 @@ end
 -- /dp pass marks the spot you stand on (used at the next crossing / cave).
 ----------------------------------------------------------------------
 local PASS_MERGE = 300 -- yards: the same pass learned again
+local CROSS_ZONE = 1.75 -- walking into another zone where no pass is known
 local MARK_RANGE = 600 -- yards: /dp pass belongs to a crossing this close
 local pending          -- /dp pass: { pos, at }
 local lastCross        -- the last zone crossing / cave entry: { zA, zB, cave, zone, pos, at }
@@ -219,6 +226,7 @@ function T.Passes()
 end
 
 local function LearnPass(zA, zB, pos, name)
+    if not (G.IsZone(zA) and G.IsZone(zB)) then return end -- a continent is no zone
     local x, y = G.MapPos(pos, zA)
     if not x then return end
     ns.db.passes = ns.db.passes or {}
@@ -241,6 +249,7 @@ end
 -- a pass someone else learned (group / guild): true when it is new to us
 function T.AddPass(a, b, x, y, marked, from)
     if not (a and b and x and y) then return end
+    if not (G.IsZone(a) and G.IsZone(b)) then return end
     local pos = G.Pos({ map = a, x = x, y = y })
     if not pos then return end
     ns.db.passes = ns.db.passes or {}
@@ -321,14 +330,62 @@ function T.MarkPass()
     ns.Print("marked this spot. Now ride through the pass into the next zone, or walk into the cave - it is saved when you get there.")
 end
 
+-- the dungeon portal: the last spot outside before you went in. Written
+-- entrances are often the mouth of the cave the portal is in.
+local PORTAL_NEAR = 600 -- yards from the written entrance
+function T.AddPortal(key, map, x, y, from, cave)
+    local d = ns.dungeons[key]
+    if not (d and map and x and y) then return end
+    ns.db.portals = ns.db.portals or {}
+    local old = ns.db.portals[key]
+    local pos = G.Pos({ map = map, x = x, y = y })
+    if not pos then return end
+    if old then
+        local op = G.Pos(old)
+        if op and G.Dist(op, pos) < 15 then return false end -- the same place
+        if from and not old.from then return false end -- your own beats someone else's
+    end
+    ns.db.portals[key] = { map = map, x = x, y = y, from = from, cave = cave }
+    if ns.Planner then ns.Planner:Replan() end
+    return true
+end
+
+local function LearnPortal(pos)
+    local best, bd
+    for key, d in pairs(ns.dungeons) do
+        local en = d.entrance and G.Pos(d.entrance)
+        local dist = en and en.cont == pos.cont and G.Dist(en, pos)
+        if dist and dist < PORTAL_NEAR and (not bd or dist < bd) then best, bd = d, dist end
+    end
+    if not best then return end
+    local zone = G.ZoneAt(pos)
+    local x, y = G.MapPos(pos, zone)
+    if not x then return end
+    -- you stood in a cave or hall, not out in the zone: the way in is underground
+    local under = pos.map and pos.map ~= zone and not G.IsZone(pos.map)
+    local cave = under and (G.ZoneOf(pos.map) == zone and pos.map or true) or nil
+    local old = ns.db.portals and ns.db.portals[best.key]
+    if T.AddPortal(best.key, zone, x, y, nil, cave) then
+        if not old then ns.Print("learned where you walk into %s.", best.name) end
+        if ns.Comm then ns.Comm.ShareNew("portal", ns.db.portals[best.key], best.key) end
+    end
+end
+
 -- every second: did you just cross into another zone, or walk into a cave?
-local last
+local last, outside
 function T.Sample()
-    if (UnitOnTaxi and UnitOnTaxi("player")) or IsInInstance() then last = nil return end
+    if IsInInstance() then
+        -- just went in: where you stood a moment ago is the portal
+        if outside and GetTime() - outside.at < 20 then LearnPortal(outside.pos) end
+        outside, last = nil, nil
+        return
+    end
+    if UnitOnTaxi and UnitOnTaxi("player") then last, outside = nil, nil return end
     local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local pos = G.PlayerPos()
     if not (map and pos) then return end
-    local zone = G.ZoneOf(map)
+    local zone = G.ZoneAt(pos, map)
+    if not G.IsZone(zone) then last = nil return end
     if last and last.pos.cont == pos.cont and G.Dist(last.pos, pos) < 80 then
         local mark = pending and GetTime() - pending.at < 900 and G.Dist(pending.pos, pos) < MARK_RANGE and pending.pos
         if zone ~= last.zone and last.zone and zone then
@@ -342,6 +399,8 @@ function T.Sample()
         end
     end
     last = { pos = pos, map = map, zone = zone }
+    pos.map = pos.map or map
+    outside = { pos = pos, at = GetTime() }
 end
 
 ----------------------------------------------------------------------
@@ -452,16 +511,22 @@ function T.Route(from, to, toName)
         end
     end
     local cave = T.CaveAt(to)
+    if not cave and to.cave then cave = to.cave end -- a portal learned under ground
     local here = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local inside = here == cave
+    if cave == true then
+        -- some cave or hall without a zone above it: inside when you stand in one close by
+        inside = here and not G.IsZone(here) and G.Dist(from, to) < 800
+    end
     local caveEnt
-    if cave and here ~= cave then
-        caveEnt = T.CaveEntrance(cave, to)
+    if cave and not inside then
+        caveEnt = T.CaveEntrance(type(cave) == "number" and cave or nil, to)
         if caveEnt then nodes[#nodes + 1] = caveEnt end
     end
-    T.lastCave = cave and here ~= cave and not caveEnt and cave or nil
+    T.lastCave = cave and type(cave) == "number" and not inside and not caveEnt and cave or nil
     local function Zones(n)
         if n.isPass then return n.zA, n.zB end
-        n._zone = n._zone or G.ZoneOf(n.map)
+        n._zone = n._zone or G.ZoneAt(n)
         return n._zone
     end
     -- on foot: across a zone border with known passes, go through a pass;
@@ -474,7 +539,7 @@ function T.Route(from, to, toName)
         if not (a1 and b1) then return c end
         if a1 == b1 or a1 == b2 or (a2 and (a2 == b1 or a2 == b2)) then return c end
         if passPairs[a1] or passPairs[b1] then return c * 4 end -- over the border, not through a pass
-        return c
+        return c * CROSS_ZONE -- borders are often mountains: rather fly to the zone itself
     end
 
     -- extra edges: transports and hearth
@@ -593,6 +658,8 @@ function T.LegText(l)
         local zone = G.ZoneName(l.to.map)
         if l.to.approx then return ("Go to %s  |cff9d9d9d(%s)|r"):format(l.to.name or "?", zone) end
         return ("Go to %s  |cff9d9d9d(%s %s)|r"):format(l.to.name or "?", zone, G.Coords(l.to))
+    elseif l.kind == "fly" and l.onBoard then
+        return ("Flying to |cffffd100%s|r"):format(l.to.name or "?")
     elseif l.kind == "fly" then
         return ("Fly to |cffffd100%s|r%s"):format(l.to.name or "?",
             l.to.guess and "  |cff9d9d9d(if you have this flight path)|r" or "")

@@ -13,7 +13,7 @@ local TOP = 76       -- where the step content starts (below header, banner and 
 local COLLAPSED = 38 -- height of the header bar alone
 local frame, bar, prog
 local cur = {}       -- widgets of the current step
-local legRows, nextRows, warnRows, wayRows, grpRows = {}, {}, {}, {}, {}
+local legRows, nextRows, warnRows, wayRows, grpRows, shopRows = {}, {}, {}, {}, {}, {}
 local current, legs, legsFrom, lastStepUid
 
 local function StepParts(e)
@@ -50,6 +50,7 @@ end
 local TargetPos, Progress -- defined below
 
 local function Where(e)
+    if e.trade then return nil end -- bought: no place to go to
     if e.place then return e.place end
     if e.inside then return nil end
 end
@@ -242,6 +243,8 @@ local function Build()
     frame.b1 = b1
 
     -- sections
+    frame.shopHead = UI.Text(frame, 11, C.goldL)
+    frame.shopLine = UI.Divider(frame)
     frame.grpHead = UI.Text(frame, 11, C.gold)
     frame.grpHead:SetText("Your group")
     frame.grpLine = UI.Divider(frame)
@@ -286,6 +289,28 @@ end
 local function Place(widget, y, x)
     widget:ClearAllPoints()
     widget:SetPoint("TOPLEFT", x or 12, -y)
+end
+
+-- the capital cities, where the auction houses are
+local CITIES = { [1453] = true, [1455] = true, [1457] = true, [1454] = true, [1458] = true, [1456] = true }
+function GD.InCity()
+    local me = G.PlayerPos()
+    return me and CITIES[G.ZoneAt(me)] or false
+end
+
+-- things to buy for the quests in the route, not done yet
+function GD.ShoppingList()
+    local out, seen = {}, {}
+    for _, e in ipairs(PL.route or {}) do
+        if e.trade and not seen[e.uid] and not PL.EntryDone(e) then
+            seen[e.uid] = true
+            local what = (e.text or ""):match("^(.-):") or e.text or "?"
+            local prog = GD.Progress and GD.Progress(e)
+            local have = prog and prog:match("(%d+/%d+)")
+            out[#out + 1] = { text = ("%s  |cff9d9d9d(%s)|r"):format(what, ns.QuestTitle(e.quest, e.dungeon)), right = have }
+        end
+    end
+    return out
 end
 
 -- lines for "Your group": each member with Dungeon Prep, and what they need
@@ -333,6 +358,7 @@ function GD:Layout()
     if not frame then return end
     local e, idx = PL.Current()
     current = e
+    GD.NoteCurrent(e)
     local done, total = PL.Progress()
     prog:SetText(total > 0 and ("%d / %d"):format(done, total) or "")
     bar:SetValue(total > 0 and done / total or 0)
@@ -369,7 +395,9 @@ function GD:Layout()
     for _, r in ipairs(warnRows) do r:Hide() end
     for _, r in ipairs(wayRows) do r:Hide() end
     for _, r in ipairs(grpRows) do r:Hide() end
+    for _, r in ipairs(shopRows) do r:Hide() end
     frame.grpHead:Hide(); frame.grpLine:Hide()
+    frame.shopHead:Hide(); frame.shopLine:Hide()
     frame.wayBg:Hide(); frame.wayEdge:Hide(); frame.wayHead:Hide()
     local showCur = e ~= nil
     for _, w in pairs(cur) do w:SetShown(showCur) end
@@ -399,7 +427,9 @@ function GD:Layout()
         cur.sub:SetText(sub or "")
         local p = Where(e)
         local tag = (#sel > 1 and e.dungeon) and ("|cff9d9d9d[" .. e.dungeon.name .. "]|r  ") or ""
-        if p then
+        if e.trade then
+            cur.where:SetText(tag .. "Any city: auction house, or a friend")
+        elseif p then
             cur.where:SetText(tag .. ("%s  %s"):format(G.ZoneName(p.map), G.Coords(p)))
         elseif e.inside then
             cur.where:SetText(tag .. "Inside the dungeon")
@@ -457,6 +487,32 @@ function GD:Layout()
                 r.text:SetText(l.text)
                 r.right:SetText(l.right or "")
                 r.text:SetWidth(W - 36 - 18 - 70)
+                local h = math.max(16, r.text:GetStringHeight())
+                r:SetHeight(h)
+                Place(r, y)
+                r:Show()
+                y = y + h + 1
+            end
+            y = y + 6
+        end
+
+        -- shopping list: things you buy, while you are in a city
+        local shop = GD.ShoppingList()
+        if #shop > 0 and (GD.InCity() or e.trade) then
+            Place(frame.shopHead, y)
+            frame.shopHead:SetText("Shopping list - buy before you leave town")
+            frame.shopHead:Show()
+            frame.shopLine:ClearAllPoints()
+            frame.shopLine:SetPoint("TOPLEFT", 12, -(y + 14))
+            frame.shopLine:SetPoint("TOPRIGHT", -12, -(y + 14))
+            frame.shopLine:Show()
+            y = y + 22
+            for i, it in ipairs(shop) do
+                local r = Row(shopRows, frame, i, 12)
+                UI.SetIcon(r.icon, "do")
+                r.text:SetText(it.text)
+                r.right:SetText(it.right or "")
+                r.text:SetWidth(W - 36 - 18 - 60)
                 local h = math.max(16, r.text:GetStringHeight())
                 r:SetHeight(h)
                 Place(r, y)
@@ -610,9 +666,9 @@ end
 function TargetPos(e)
     local p = Where(e)
     if p then return G.Pos(p), p end
-    if e.inside and e.dungeon.entrance and not PL.CurrentInstance() then
-        local en = e.dungeon.entrance
-        return G.Pos(en), { map = en.map, x = en.x, y = en.y, name = e.dungeon.name .. " entrance" }
+    if e.inside and ns.Entrance(e.dungeon) and not PL.CurrentInstance() then
+        local en = ns.Entrance(e.dungeon)
+        return G.Pos(en), { map = en.map, x = en.x, y = en.y, cave = en.cave, name = e.dungeon.name .. " entrance" }
     end
 end
 
@@ -652,11 +708,12 @@ end
 
 -- Target button text: green when the NPC should be in reach, else how far
 local REACH = 35 -- yards
+local AREA_REACH = 250 -- yards: in the area where these mobs live
 function GD:TargetRange()
     local tb = frame and frame.targetBtn
     if not tb then return end
     local npc = tb.npc
-    if not npc then
+    if type(npc) ~= "table" then
         tb.text:SetText("No NPC to target for this step")
         tb.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
         tb.icon:SetDesaturated(true)
@@ -664,9 +721,17 @@ function GD:TargetRange()
     end
     local me = G.PlayerPos()
     local p = npc.map and npc.x and G.Pos(npc)
+    local reach = REACH
+    if not p and current then
+        -- mobs found in many places: how far is the area of this step?
+        p = TargetPos(current)
+        reach = AREA_REACH
+    end
     local d = me and p and G.Dist(me, p)
-    if d and d ~= math.huge and d > REACH then
-        tb.text:SetText(("Target %s  |cff9d9d9d(%d yd away)|r"):format(npc.name, d))
+    if not d and PL.CurrentInstance() then d = 0 end -- in the dungeon: it is in here
+    if not d or d == math.huge or d > reach then
+        local away = d and d ~= math.huge and ("  |cff9d9d9d(%d yd away)|r"):format(d) or ""
+        tb.text:SetText(("Target %s%s"):format(npc.name, away))
         tb.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3])
         tb.icon:SetDesaturated(true)
     else
@@ -684,6 +749,26 @@ function GD:ComputeLegs(force)
     local me = G.PlayerPos()
     local target, place = TargetPos(e)
     if not (me and target) then legs = nil; frame.tipText = nil; return end
+    -- on a flight: the flight master is behind you. Keep the plan from the
+    -- flight on, and point at what comes after landing
+    local onTaxi = UnitOnTaxi and UnitOnTaxi("player") or false
+    if onTaxi ~= GD.wasOnTaxi then GD.wasOnTaxi = onTaxi; GD.dirtyLegs = true end
+    if onTaxi then
+        if not GD.dirtyLegs then return end
+        GD.dirtyLegs = nil
+        local kept
+        for i, l in ipairs(legs or {}) do
+            if l.kind == "fly" then
+                kept = {}
+                for k = i, #legs do kept[#kept + 1] = legs[k] end
+                kept[1].onBoard = true
+                break
+            end
+        end
+        legs = kept -- no flight in the plan (another flight): the target itself
+        legsFrom, lastStepUid = nil, e.uid
+        return
+    end
     -- recompute after 150 yards, on another map (a cave, a zone), or at the end of the first leg
     local l1 = legs and legs[1] and legs[1].to
     local atLeg = l1 and G.Dist(me, l1) < ((l1.isPass and 60) or (l1.isCave and 40) or 30)
@@ -852,12 +937,15 @@ function GD:SetWaypoint(announce)
     local p, pl
     for _, l in ipairs(legs or {}) do
         -- walk: where you walk to; fly / boat: the flight master or dock to go to
-        local dest = l.kind == "walk" and l.to or (l.kind ~= "hearth" and l.from) or nil
+        local dest = l.kind == "walk" and l.to or (l.kind ~= "hearth" and not l.onBoard and l.from) or nil
         if dest and dest.map and not dest.approx and dest.name ~= "your position" then p, pl = dest, l break end
     end
     local final = not p
     if not p and current then p = Where(current) end
-    if not p then return end
+    if not p then
+        if current and current.trade then ns.Waypoint.Clear() end -- a thing to buy: no place to point at
+        return
+    end
     local name = p.name or "Dungeon Prep"
     local radius
     if p.isPass then
@@ -889,22 +977,45 @@ function GD:MarkCurrent(done)
     ns.RequestUpdate(0)
 end
 
-function GD:Back()
-    local _, idx = PL.Current()
-    idx = idx or (#PL.route + 1)
-    for i = idx - 1, 1, -1 do
-        local e = PL.route[i]
-        if e then ns.cdb.manual[e.uid] = false break end
+-- the steps you have seen, newest last: "<" goes back through them, also to
+-- steps that are done or left out of the route by now
+GD.history = {}
+function GD.NoteCurrent(e)
+    if not e then return end
+    local h = GD.history
+    if h[#h] ~= e.uid then
+        for i = #h, 1, -1 do if h[i] == e.uid then table.remove(h, i) end end
+        h[#h + 1] = e.uid
+        if #h > 40 then table.remove(h, 1) end
     end
-    ns.RequestUpdate(0)
+end
+
+function GD:Back()
+    local e = PL.Current()
+    local h = GD.history
+    if e and h[#h] == e.uid then table.remove(h) end
+    local uid = table.remove(h)
+    if not uid then
+        ns.Print("nothing to go back to. Skipped quests come back with |cffe8b04a/dp reset|r.")
+        return
+    end
+    ns.cdb.manual[uid] = false
+    -- a step of a skipped quest: you want it back
+    local q = tonumber(uid:match("^[^:]+:(%d+):"))
+    if q and ns.cdb.skipQuest[q] then
+        ns.cdb.skipQuest[q] = nil
+        PL.ResetDropped()
+    end
+    PL:Replan()
 end
 
 function GD:SkipQuest()
     local e = PL.Current()
     if not e then return end
     if e.quest and e.quest > 0 then
-        ns.cdb.skipQuest[e.quest] = true
-        ns.Print("skipped %s. /dp reset brings skipped quests back.", ns.QuestTitle(e.quest, e.dungeon))
+        -- remember how far you were: taking it later brings it back
+        ns.cdb.skipQuest[e.quest] = Q.State(e.quest, e.dungeon)
+        ns.Print("skipped %s. Take it later and it comes back by itself (or /dp reset).", ns.QuestTitle(e.quest, e.dungeon))
         -- and the quests that needed it
         PL.ResetDropped()
         local also, seen = {}, {}
@@ -985,7 +1096,7 @@ function GD:Refresh()
 end
 
 -- header-only mode: hide everything below the header bar
-local content = { "dIcon", "banner", "btns", "grpHead", "grpLine", "travelHead", "travelLine", "tip", "nextHead", "nextLine",
+local content = { "dIcon", "banner", "btns", "shopHead", "shopLine", "grpHead", "grpLine", "travelHead", "travelLine", "tip", "nextHead", "nextLine",
     "wayBg", "wayEdge", "wayHead",
     "warnHead", "warnLine", "kit", "empty" }
 function GD:ShowContent(show)
@@ -1002,6 +1113,7 @@ function GD:ShowContent(show)
         for _, r in ipairs(warnRows) do r:Hide() end
         for _, r in ipairs(wayRows) do r:Hide() end
         for _, r in ipairs(grpRows) do r:Hide() end
+        for _, r in ipairs(shopRows) do r:Hide() end
     end
 end
 

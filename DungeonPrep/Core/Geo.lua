@@ -35,7 +35,7 @@ end
 function G.Pos(p)
     if not p then return end
     local c, wx, wy = G.World(p.map, p.x, p.y)
-    if c then return { cont = c, wx = wx, wy = wy, map = p.map, x = p.x, y = p.y } end
+    if c then return { cont = c, wx = wx, wy = wy, map = p.map, x = p.x, y = p.y, cave = p.cave } end
 end
 
 function G.PlayerPos()
@@ -58,6 +58,30 @@ function G.ZoneOf(map)
             guard = guard + 1
         end
         zoneCache[map] = z
+    end
+    return z
+end
+
+-- a real zone (not a continent or the world map)?
+function G.IsZone(map)
+    local info = map and C_Map and C_Map.GetMapInfo and ns.Try(C_Map.GetMapInfo, map)
+    return info and info.mapType == 3 or false
+end
+
+-- the zone you stand in. A cave right under a continent (the outer halls of
+-- Uldaman, say) has no zone above it: then ask the continent what is there.
+function G.ZoneAt(pos, map)
+    local z = G.ZoneOf(map or (pos and pos.map))
+    if not z or G.IsZone(z) or not pos then return z end
+    local x, y = G.MapPos(pos, z)
+    if x and C_Map.GetMapInfoAtPosition then
+        local info = ns.Try(C_Map.GetMapInfoAtPosition, z, x / 100, y / 100)
+        local guard = 0
+        while info and info.mapType and info.mapType > 3 and info.parentMapID and guard < 6 do
+            info = ns.Try(C_Map.GetMapInfo, info.parentMapID)
+            guard = guard + 1
+        end
+        if info and info.mapType == 3 then return info.mapID end
     end
     return z
 end

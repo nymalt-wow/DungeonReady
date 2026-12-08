@@ -51,6 +51,12 @@ ns.PASSES = {
 
 -- Cave entrances written by hand (used until you have walked in yourself)
 -- (Blackrock Mountain counts as a cave: BRD and Blackrock Spire are inside it)
+-- where you really walk into a dungeon, when the written entrance is the
+-- mouth of a cave (cave = true: the way in is under ground)
+ns.PORTALS = {
+    ULDA = { map = 1418, x = 35.2, y = 10.3, cave = true }, -- deep in the dig cave, Badlands
+}
+
 ns.CAVES = {
     { map = 1418, x = 44.5, y = 12.1, name = "the dig site cave by Uldaman" },          -- Badlands
     { map = 1428, x = 29.4, y = 38.3, name = "the way into Blackrock Mountain" },       -- Burning Steppes

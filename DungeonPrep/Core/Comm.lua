@@ -15,6 +15,8 @@ ns:RegisterModule(C)
 --   H;version;dataVersion;passes;caves;checksum;reply   hello
 --   P;zoneA;zoneB;x10;y10;marked                         a pass
 --   C;caveMap;zone;x10;y10;marked                        a cave entrance
+--   E;dungeonKey;zone;x10;y10;cave                       where you walk into a dungeon
+--                                                        (cave: 0, 1 = under ground, or the cave map)
 --   D;dataVersion;mask                                   dungeon quests done
 --   L;id:state,id:state,...                              dungeon quests in the log
 ----------------------------------------------------------------------
@@ -146,6 +148,10 @@ local function Counts()
         nc = nc + 1
         sum = (sum + cave * 11 + math.floor(c.x or 0) * 29 + math.floor(c.y or 0) * 41) % 999983
     end
+    for key, p in pairs(ns.db.portals or {}) do
+        nc = nc + 1
+        sum = (sum + #key * 17 + math.floor(p.x or 0) * 43 + math.floor(p.y or 0) * 47) % 999983
+    end
     return np, nc, sum
 end
 
@@ -156,7 +162,15 @@ local function CaveMsg(cave, c)
     return ("C;%d;%d;%d;%d;%d"):format(cave, c.map, X10(c.x), X10(c.y), c.marked and 1 or 0)
 end
 
+local function PortalMsg(key, p)
+    local cave = (p.cave == true and 1) or (type(p.cave) == "number" and p.cave) or 0
+    return ("E;%s;%d;%d;%d;%d"):format(key, p.map, X10(p.x), X10(p.y), cave)
+end
+
 local function SendAllWays(chan, target)
+    for key, p in pairs(ns.db.portals or {}) do
+        if p.map and p.x then Send(PortalMsg(key, p), chan, target) end
+    end
     for _, p in ipairs(ns.db.passes or {}) do
         if p.a and p.b and p.x then Send(PassMsg(p), chan, target) end
     end
@@ -174,7 +188,7 @@ end
 -- a pass or cave this character just learned: tell guild and group
 function C.ShareNew(kind, entry, cave)
     if not ns.db then return end
-    local msg = kind == "pass" and PassMsg(entry) or CaveMsg(cave, entry)
+    local msg = (kind == "pass" and PassMsg(entry)) or (kind == "portal" and PortalMsg(cave, entry)) or CaveMsg(cave, entry)
     if ns.db.shareGuild and IsInGuild and IsInGuild() then Send(msg, "GUILD") end
     local g = GroupChannel()
     if ns.db.shareGroup and g then Send(msg, g) end
@@ -189,7 +203,7 @@ local function NoteGot(who)
         notifyPending = false
         if ns.db.shareNotify then
             for name, n in pairs(got) do
-                ns.Print("got %d new way%s (passes and cave entrances) from %s.", n, n == 1 and "" or "s", name)
+                ns.Print("got %d new way%s (passes, cave and dungeon entrances) from %s.", n, n == 1 and "" or "s", name)
             end
         end
         wipe(got)
@@ -306,6 +320,13 @@ handlers.C = function(f, chan, sender)
     local cave, zone, x, y = Num(f[2]), Num(f[3]), Num(f[4]), Num(f[5])
     if not (cave and zone and x and y) then return end
     if ns.Travel.AddCave(cave, zone, x / 10, y / 10, f[6] == "1" or nil, Short(sender)) then NoteGot(Short(sender)) end
+end
+handlers.E = function(f, chan, sender)
+    local zone, x, y = Num(f[3]), Num(f[4]), Num(f[5])
+    if not (f[2] and zone and x and y) then return end
+    local cave = Num(f[6])
+    cave = (cave == 1 and true) or (cave and cave > 1 and cave) or nil
+    if ns.Travel.AddPortal(f[2], zone, x / 10, y / 10, Short(sender), cave) then NoteGot(Short(sender)) end
 end
 handlers.D = function(f, chan, sender)
     if chan == "GUILD" then return end
