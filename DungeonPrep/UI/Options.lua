@@ -282,6 +282,14 @@ local function Build()
     hint:SetText("Click and press Ctrl+C to copy")
     y = y + 30
 
+    Heading("About the maker")
+    Note("|cffe8b04aBartur|r - once the Night Elf priest of |cffff6060The Flaming Ruby|r, Argent Dawn.", "GameFontHighlight")
+    Note("Playing since the launch of Vanilla: raiding with Whispering Shadows and Suicidal Noobs (server-first Ragnaros), "
+        .. "The Flaming Ruby from The Burning Crusade on, server-first Naxxramas and |cffa335eeConqueror of Naxxramas|r in Wrath, "
+        .. "and raiding on until Cataclysm. Then Mythic+ on Retail, every Alliance class to 60 in Season of Discovery, "
+        .. "and Bartur to 60 in Hardcore - still alive. On Argent Dawn also known as Heldina, Lily and Knurr.")
+    Note("Now at home in Forever as |cffe8b04aBartur Duskwhisper|r, playing because it's fun. Say hi if you meet him!")
+
     content:SetHeight(y + 20)
     panel:SetScript("OnShow", function()
         for _, f in ipairs(controls) do f() end

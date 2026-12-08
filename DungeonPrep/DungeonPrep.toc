@@ -14,7 +14,7 @@
 ## Category-zhTW: 任務
 ## Author: Nymalt Produksjon
 ## X-Website: https://nymalt.no
-## Version: 0.10.10
+## Version: 0.10.11
 ## IconTexture: Interface\AddOns\DungeonPrep\Media\logo
 ## SavedVariables: DungeonPrepDB
 ## SavedVariablesPerCharacter: DungeonPrepCharDB
