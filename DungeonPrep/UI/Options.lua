@@ -239,6 +239,7 @@ local function Build()
     Check("shareGroup", "Share with my group", "Which dungeon quests each of you has, and passes and cave entrances.")
     Check("shareGuild", "Share with my guild", "Passes and cave entrances, and a note when a new version is out.")
     Check("shareNotify", "Tell me when I get something new", "One line in the chat.")
+    Check("updatePopup", "Show a window when a newer version is out", "With the download link to copy. Once per version.")
 
     Heading("Reset")
     Buttons({

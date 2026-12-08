@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.10.7"
+ns.VERSION = "0.10.8"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"
@@ -70,6 +70,7 @@ local DB_DEFAULTS = {
     shareGroup = true,      -- share quest status and learned ways with your group
     shareGuild = true,      -- share learned ways with your guild (and hear about new versions)
     shareNotify = true,     -- a chat line when others gave you new ways
+    updatePopup = true,     -- a window with the download link when a newer version is out
 }
 local CHAR_DEFAULTS = {
     known = {},        -- [nodeID] = true: flight paths this character has

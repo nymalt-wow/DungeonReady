@@ -23,6 +23,7 @@ ns:RegisterModule(C)
 local PREFIX = "DungeonPrep"
 local SEND_GAP = 1.0 -- seconds between messages (the game throttles addon messages)
 local RELEASES = "github.com/nymalt-wow/DungeonPrep/releases"
+local DOWNLOAD = "https://github.com/nymalt-wow/DungeonPrep/releases/latest"
 
 local queue = {}       -- { msg, chan, target }
 local trusted = {}     -- [sender] = true: seen on the guild or group channel
@@ -69,11 +70,45 @@ function C.Newer(a, b) -- is version a newer than b?
     if a2 ~= b2 then return a2 > b2 end
     return a3 > b3
 end
+-- a window with the download link, ready to copy (an addon cannot open a browser)
+local function UpdatePopup(v)
+    if not (StaticPopupDialogs and StaticPopup_Show) then return end
+    if InCombatLockdown and InCombatLockdown() then
+        C.popupAfterCombat = v
+        return
+    end
+    StaticPopupDialogs.DUNGEONPREP_UPDATE = StaticPopupDialogs.DUNGEONPREP_UPDATE or {
+        text = "|cffe8b04aDungeon Prep|r %s is out - you have %s.\n\nPress Ctrl+C to copy the link, and open it in your browser:",
+        button1 = OKAY or "OK",
+        hasEditBox = true,
+        editBoxWidth = 330,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+        OnShow = function(self)
+            local eb = self.editBox or self.EditBox or (self.GetName and _G[self:GetName() .. "EditBox"])
+            if eb then
+                eb:SetText(DOWNLOAD)
+                eb:HighlightText()
+                eb:SetFocus()
+                -- keep the link as it is, even if someone types in the box
+                eb:SetScript("OnTextChanged", function(box) if box:GetText() ~= DOWNLOAD then box:SetText(DOWNLOAD); box:HighlightText() end end)
+            end
+        end,
+        EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
+        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
+    }
+    StaticPopup_Show("DUNGEONPREP_UPDATE", v, ns.VERSION)
+end
+
 local function SeeVersion(v)
     if not v or not C.Newer(v, ns.VERSION) then return end
     if newVersion and not C.Newer(v, newVersion) then return end
     newVersion = v
     ns.Print("version |cffe8b04a%s|r is out (you have %s). Get it at |cff7fbfff%s|r", v, ns.VERSION, RELEASES)
+    -- the window once per new version, not every login
+    if ns.db.updatePopup and ns.db.popupSeen ~= v then
+        ns.db.popupSeen = v
+        UpdatePopup(v)
+    end
 end
 
 ----------------------------------------------------------------------
@@ -370,6 +405,10 @@ function C:Init()
         RegisterAddonMessagePrefix(PREFIX)
     end
     ns:On("CHAT_MSG_ADDON", C.Receive)
+    ns:On("PLAYER_REGEN_ENABLED", function()
+        local v = C.popupAfterCombat
+        if v then C.popupAfterCombat = nil; C_Timer.After(1, function() UpdatePopup(v) end) end
+    end)
     ns:On("GROUP_ROSTER_UPDATE", function() C_Timer.After(1, OnRoster) end)
     for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED" }) do
         ns:On(e, function() if GroupChannel() then ScheduleState(false) end end)
