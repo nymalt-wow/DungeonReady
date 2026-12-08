@@ -1,9 +1,20 @@
 ## Interface: 11508, 11509, 11601, 16001
 ## Title: |cffe8b04aDungeon|r Prep
 ## Notes: Collect every quest and pre-quest before you enter a dungeon - with level checks and a travel guide (flights, boats, hearthstone).
+## Category: Quests
+## Category-deDE: Quests
+## Category-esES: Misiones
+## Category-esMX: Misiones
+## Category-frFR: Quêtes
+## Category-itIT: Missioni
+## Category-koKR: 퀘스트
+## Category-ptBR: Missões
+## Category-ruRU: Задания
+## Category-zhCN: 任务
+## Category-zhTW: 任務
 ## Author: Nymalt Produksjon
 ## X-Website: https://nymalt.no
-## Version: 0.10.8
+## Version: 0.10.10
 ## IconTexture: Interface\AddOns\DungeonPrep\Media\logo
 ## SavedVariables: DungeonPrepDB
 ## SavedVariablesPerCharacter: DungeonPrepCharDB

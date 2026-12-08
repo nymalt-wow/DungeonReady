@@ -373,6 +373,7 @@ end
 local function BuildRoute(dungeons, level)
     P.ResetDropped()
     local warnings, canon, nodes = {}, {}, {}
+    local doneBefore = 0 -- steps already done (they are not in the route)
     local enters = {}
     for _, d in ipairs(dungeons) do
         Analyse(d)
@@ -399,7 +400,7 @@ local function BuildRoute(dungeons, level)
                     canon[s] = canon[key]
                 else
                     canon[key], canon[s] = s, s
-                    if not Q.StepDone(s) then nodes[#nodes + 1] = s end
+                    if not Q.StepDone(s) then nodes[#nodes + 1] = s else doneBefore = doneBefore + 1 end
                 end
             end
         end
@@ -568,7 +569,7 @@ local function BuildRoute(dungeons, level)
     end
     table.sort(warnings, function(a, b) return (a.level or 999) < (b.level or 999) end)
     route = P.Improve(route, here, canon, inSet, flights)
-    return route, warnings
+    return route, warnings, doneBefore
 end
 
 ----------------------------------------------------------------------
@@ -709,7 +710,7 @@ end
 
 function P:Replan()
     local level = UnitLevel("player") or 1
-    P.route, P.warnings = BuildRoute(P.Selected(), level)
+    P.route, P.warnings, P.doneBefore = BuildRoute(P.Selected(), level)
     P.planLevel = level
     P.plannedAt = GetTime()
     ns.RequestUpdate(0)
@@ -857,10 +858,12 @@ function P.Current()
     end
 end
 
+-- steps done of all the steps for the chosen dungeons: those already done
+-- when the route was planned count too, so a new plan does not start at 0
 function P.Progress()
-    local done = 0
+    local done = P.doneBefore or 0
     for _, e in ipairs(P.route) do if P.EntryDone(e) then done = done + 1 end end
-    return done, #P.route
+    return done, (P.doneBefore or 0) + #P.route
 end
 
 function P:Init()
