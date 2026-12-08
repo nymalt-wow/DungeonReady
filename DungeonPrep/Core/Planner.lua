@@ -749,8 +749,26 @@ local function CheckSkips()
 end
 P.CheckSkips = CheckSkips
 
+-- the quests of the route that are ready to turn in: when one more is ready
+-- (the last item looted), its turn-in may come much earlier now
+local function ReadyKey()
+    local ids = {}
+    for _, e in ipairs(P.route or {}) do
+        if e.type == "turnin" and e.quest and Q.State(e.quest, e.dungeon) == 2 then ids[#ids + 1] = e.quest end
+    end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
 function P:Refresh()
     if CheckSkips() then return end
+    local rk = ReadyKey()
+    if P.readyKey and rk ~= P.readyKey then
+        P.readyKey = rk
+        P:Replan()
+        return
+    end
+    P.readyKey = rk
     local cur, idx = P.Current()
     if not cur then return end
     for i = idx + 1, #P.route do

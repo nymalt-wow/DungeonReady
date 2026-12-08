@@ -3,7 +3,7 @@
 ## Notes: Collect every quest and pre-quest before you enter a dungeon - with level checks and a travel guide (flights, boats, hearthstone).
 ## Author: Nymalt Produksjon
 ## X-Website: https://nymalt.no
-## Version: 0.10.6
+## Version: 0.10.7
 ## IconTexture: Interface\AddOns\DungeonPrep\Media\logo
 ## SavedVariables: DungeonPrepDB
 ## SavedVariablesPerCharacter: DungeonPrepCharDB

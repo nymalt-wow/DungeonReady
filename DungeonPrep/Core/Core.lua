@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.10.6"
+ns.VERSION = "0.10.7"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"

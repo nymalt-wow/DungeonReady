@@ -6,25 +6,49 @@ A World of Warcraft: Forever addon that gathers every quest and pre-quest for th
 
 - Pick dungeons from a list sorted by level
 - Step-by-step guide with its own arrow and map pins
-- Travel help: walking, flight paths, boats, passes between zones and cave entrances
+- Travel help: walking, flight paths, boats, passes between zones, cave entrances and the real dungeon portal
 - Smart order across several dungeons, and warnings for quests that are hard to finish
+- A shopping list in cities for the things you buy (bars, cloth)
 - Picks up where you are: quests you have done or are in the middle of are taken into account
-- Shares with your group and guild, silently: who still needs which quest, and the passes and cave entrances your addons have learned
-- Made for Alliance, works for Horde
+- Shares with your group and guild, silently: who still needs which quest, and the ways your addons have learned
+- Made for Alliance, works for Horde. Questie is not needed.
 
 ## Install
 
-1. Open **[Releases](https://github.com/nymalt-wow/DungeonPrep/releases/latest)** and download `DungeonPrep-<version>.zip`.
-2. Unzip it into `World of Warcraft\_forever_\Interface\AddOns\`, so you get the folder `AddOns\DungeonPrep`.
-3. Restart the game.
+### The easy way: WowUp (updates by itself)
 
-Type `/dp` in game to open it, and `/dp options` for the settings.
+1. Install [WowUp](https://wowup.io) and point it at your WoW: Forever folder.
+2. Choose **Get Addons → Install from URL**.
+3. Paste `https://github.com/nymalt-wow/DungeonPrep` and press **Import**.
 
-**Automatic updates:** in [WowUp](https://wowup.io), choose *Install from URL* and paste `https://github.com/nymalt-wow/DungeonPrep`.
+WowUp tells you when a new version is out and updates it with one click.
 
-## Update by hand
+### By hand (2 minutes)
 
-Download the newest zip from Releases and replace the `DungeonPrep` folder. Your settings are kept.
+1. Download **`DungeonPrep-<version>.zip`** from **[the newest release](https://github.com/nymalt-wow/DungeonPrep/releases/latest)**.
+   Take the file named `DungeonPrep-…zip`, not "Source code".
+2. Find your AddOns folder. It is usually
+   `C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns`
+3. Right-click the zip → **Extract All…**, and as the destination choose that AddOns folder.
+4. Check: you should now have `AddOns\DungeonPrep\DungeonPrep.toc`.
+   If you got `AddOns\DungeonPrep-0.10.7\DungeonPrep\…` instead, move the inner `DungeonPrep` folder up into AddOns.
+5. Start WoW (quit and start it again if it was running). On the character screen, under **AddOns**, make sure **Dungeon Prep** is ticked.
+
+In game: type **`/dp`**, or click the minimap button, and pick your dungeons. The settings are under **Options → AddOns → Dungeon Prep**, or behind the gear in the guide.
+
+### Updating by hand
+
+Do the same again: extract the new zip into AddOns and say yes to replacing the files. Your settings are kept.
+When someone in your group or guild has a newer version, Dungeon Prep tells you in the chat.
+
+## Norsk, kort
+
+1. Last ned `DungeonPrep-<versjon>.zip` fra [siste utgivelse](https://github.com/nymalt-wow/DungeonPrep/releases/latest) – fila som heter DungeonPrep, ikke «Source code».
+2. Høyreklikk på zip-fila → **Pakk ut alle…**, og velg `World of Warcraft\_forever_\Interface\AddOns` som mål.
+3. Sjekk at du har `AddOns\DungeonPrep\DungeonPrep.toc`, uten en ekstra mappe utenpå.
+4. Start WoW på nytt, og skriv `/dp` i spillet.
+
+Eller bruk [WowUp](https://wowup.io): *Install from URL* → `https://github.com/nymalt-wow/DungeonPrep`. Da oppdateres den av seg selv.
 
 ## Found a bug?
 

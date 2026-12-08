@@ -44,7 +44,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cat > notes.md <<NOTES
+          ## Install
+
+          1. Download **DungeonPrep-${{ steps.v.outputs.version }}.zip** below (not "Source code").
+          2. Right-click it → **Extract All…** and choose \`World of Warcraft\\_forever_\\Interface\\AddOns\` as the destination.
+          3. You should now have \`AddOns\\DungeonPrep\\DungeonPrep.toc\`. Restart WoW and type \`/dp\`.
+
+          Updating: extract over the old one; your settings are kept. Or use [WowUp](https://wowup.io) → *Install from URL* → \`https://github.com/nymalt-wow/DungeonPrep\`.
+
+          **Norsk:** last ned zip-fila under, pakk den ut i \`_forever_\\Interface\\AddOns\`, start WoW på nytt og skriv \`/dp\`.
+
+          ## Changes
+          NOTES
           gh release create "v${{ steps.v.outputs.version }}" \
             "DungeonPrep-${{ steps.v.outputs.version }}.zip" \
             --title "Dungeon Prep ${{ steps.v.outputs.version }}" \
+            --notes-file notes.md \
             --generate-notes

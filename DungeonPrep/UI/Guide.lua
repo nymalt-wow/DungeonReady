@@ -93,6 +93,16 @@ local function OnTheWay(e, target)
                 seen[n.uid] = true
                 out[#out + 1] = { e = n, d = best }
             end
+        elseif n ~= e and n.type == "turnin" and not n.inside and n.quest and not seen[n.uid]
+            and Q.State(n.quest, n.dungeon) == 2 then
+            -- ready to turn in, and the NPC is right here: hand it in now
+            local w = Where(n)
+            local p = w and G.Pos(w)
+            local d = p and p.cont == me.cont and G.Dist(me, p)
+            if d and d <= WAY_NEAR then
+                seen[n.uid] = true
+                out[#out + 1] = { e = n, d = d, turnin = true }
+            end
         end
     end
     table.sort(out, function(a, b) return a.d < b.d end)
@@ -537,7 +547,13 @@ function GD:Layout()
                     local r = Row(wayRows, frame, i, 12)
                     UI.SetIcon(r.icon, "do")
                     local prog = GD.Progress and GD.Progress(w.e)
-                    r.text:SetText(("%s|cff9d9d9d: %s|r"):format(ns.QuestTitle(w.e.quest, w.e.dungeon), prog or w.e.text or ""))
+                    if w.turnin then
+                        UI.SetIcon(r.icon, "turnin")
+                        local npc = w.e.npcKey and ns.NPCS[w.e.npcKey]
+                        r.text:SetText(("Turn in %s|cff9d9d9d: %s|r"):format(ns.QuestTitle(w.e.quest, w.e.dungeon), npc and npc.name or "ready"))
+                    else
+                        r.text:SetText(("%s|cff9d9d9d: %s|r"):format(ns.QuestTitle(w.e.quest, w.e.dungeon), prog or w.e.text or ""))
+                    end
                     r.right:SetText(w.d < 60 and "|cff73d973here|r" or ("%d yd"):format(w.d))
                     r:ClearAllPoints()
                     r:SetPoint("TOPLEFT", 20, -y)
