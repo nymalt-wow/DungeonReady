@@ -319,12 +319,54 @@ function C.MemberState(m, q)
 end
 
 ----------------------------------------------------------------------
+-- Guild: who is in it and online (from the guild roster)
+----------------------------------------------------------------------
+local roster = {}      -- [shortName] = online (true/false)
+local function ReadRoster()
+    wipe(roster)
+    if not (IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo) then return end
+    for i = 1, GetNumGuildMembers() or 0 do
+        local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+        if name then roster[Short(name)] = online and true or false end
+    end
+end
+local function AskRoster()
+    if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster)
+    elseif GuildRoster then pcall(GuildRoster) end
+end
+local function InGuild(name) return roster[Short(name)] ~= nil end
+
+-- guildies who use Dungeon Prep: { name, ver, online }, online first
+function C.GuildUsers()
+    ReadRoster()
+    local out = {}
+    for name, u in pairs(ns.db.guildUsers or {}) do
+        if roster[name] ~= nil then -- still in the guild
+            out[#out + 1] = { name = name, ver = versions[name] or u.ver, online = roster[name] }
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.online ~= b.online then return a.online end
+        return a.name < b.name
+    end)
+    return out
+end
+C.AskRoster = AskRoster
+
+----------------------------------------------------------------------
 -- Receive
 ----------------------------------------------------------------------
 local function Allowed(chan, sender)
     if chan == "GUILD" then return ns.db.shareGuild end
     if chan == "PARTY" or chan == "RAID" or chan == "INSTANCE_CHAT" then return ns.db.shareGroup end
-    if chan == "WHISPER" then return trusted[sender] end
+    if chan == "WHISPER" then
+        if trusted[sender] then return true end
+        -- the answer to our hello in the guild channel comes as a whisper
+        if ns.db.shareGuild then
+            if not next(roster) then ReadRoster() end
+            return InGuild(sender)
+        end
+    end
 end
 
 local handlers = {}
@@ -333,6 +375,10 @@ handlers.H = function(f, chan, sender)
     trusted[sender] = true
     local name = Short(sender)
     versions[name] = f[2]
+    if chan == "GUILD" or (chan == "WHISPER" and InGuild(sender)) then
+        ns.db.guildUsers = ns.db.guildUsers or {}
+        ns.db.guildUsers[name] = { ver = f[2], seen = time and time() or 0 }
+    end
     if f[7] ~= "1" then
         -- they just said hello: answer once, so they know us too
         if chan == "GUILD" then Hello("WHISPER", sender, true)
@@ -405,6 +451,8 @@ function C:Init()
         RegisterAddonMessagePrefix(PREFIX)
     end
     ns:On("CHAT_MSG_ADDON", C.Receive)
+    ns:On("GUILD_ROSTER_UPDATE", ReadRoster)
+    AskRoster()
     ns:On("PLAYER_REGEN_ENABLED", function()
         local v = C.popupAfterCombat
         if v then C.popupAfterCombat = nil; C_Timer.After(1, function() UpdatePopup(v) end) end
@@ -419,6 +467,18 @@ function C:Init()
         if ns.db.shareGuild and IsInGuild and IsInGuild() then Hello("GUILD") end
         OnRoster()
     end)
+end
+
+-- for /dp guild
+function C.PrintGuild()
+    if not (IsInGuild and IsInGuild()) then ns.Print("you are not in a guild.") return end
+    AskRoster()
+    local list, on = C.GuildUsers(), 0
+    for _, u in ipairs(list) do if u.online then on = on + 1 end end
+    ns.Print("%d in your guild use Dungeon Prep, %d online now:", #list, on)
+    for _, u in ipairs(list) do
+        ns.Print("  %s%s|r  %s", u.online and "|cff73d973" or "|cff9d9d9d", u.name, u.ver or "?")
+    end
 end
 
 -- for /dp group

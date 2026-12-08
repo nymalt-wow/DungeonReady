@@ -240,6 +240,29 @@ local function Build()
     Check("shareGuild", "Share with my guild", "Passes and cave entrances, and a note when a new version is out.")
     Check("shareNotify", "Tell me when I get something new", "One line in the chat.")
     Check("updatePopup", "Show a window when a newer version is out", "With the download link to copy. Once per version.")
+    -- guildies with Dungeon Prep: filled in when the page is shown
+    local who = Note("", "GameFontHighlightSmall")
+    local whoY = y
+    local function FillWho()
+        if not (ns.Comm and ns.Comm.GuildUsers) then return end
+        if not (IsInGuild and IsInGuild()) then who:SetText("|cff9d9d9dNot in a guild.|r") return end
+        local list, on, names = ns.Comm.GuildUsers(), 0, {}
+        for _, u in ipairs(list) do
+            if u.online then
+                on = on + 1
+                if on <= 12 then names[#names + 1] = ("|cff73d973%s|r |cff9d9d9d%s|r"):format(u.name, u.ver or "") end
+            end
+        end
+        if on > 12 then names[#names + 1] = ("and %d more"):format(on - 12) end
+        if #list == 0 then
+            who:SetText("Guildies with Dungeon Prep: |cff9d9d9dnone heard from yet (they show up when they log in).|r")
+        else
+            who:SetText(("Guildies with Dungeon Prep: |cffe8b04a%d online|r of %d  |cff9d9d9d(/dp guild lists them all)|r\n%s")
+                :format(on, #list, table.concat(names, ",  ")))
+        end
+    end
+    controls[#controls + 1] = function() if ns.Comm then ns.Comm.AskRoster() end; FillWho() end
+    y = whoY + 40 -- room for the list (three lines)
 
     Heading("Reset")
     Buttons({

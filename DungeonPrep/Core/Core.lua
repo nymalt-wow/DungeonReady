@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.10.11"
+ns.VERSION = "0.10.12"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"
@@ -45,6 +45,7 @@ local DB_DEFAULTS = {
     passes = {},       -- learned ways between zones: { a, b, map, x, y }
     caves = {},        -- [caveMapID] = { map, x, y }: learned cave entrances
     portals = {},      -- [dungeonKey] = { map, x, y }: where you really walk into the dungeon
+    guildUsers = {},   -- [name] = { ver, seen }: guildies we have heard from with Dungeon Prep
     -- settings (Options > AddOns > Dungeon Prep)
     showMinimap = true,     -- minimap button
     reopen = true,          -- open the guide again after login / reload if it was open
@@ -254,6 +255,8 @@ SlashCmdList.DUNGEONPREP = function(msg)
         ns.Travel.PrintHere()
     elseif msg == "group" then
         ns.Comm.PrintGroup()
+    elseif msg == "guild" then
+        ns.Comm.PrintGuild()
     elseif msg == "pass" then
         ns.Travel.MarkPass()
     elseif msg == "options" or msg == "config" or msg == "settings" then
@@ -270,6 +273,6 @@ SlashCmdList.DUNGEONPREP = function(msg)
         ns.Print("/dp replan - rebuild route   /dp flights - known flight paths   /dp reset - clear manual checks")
         ns.Print("/dp options - settings (also in Options > AddOns > Dungeon Prep)")
         ns.Print("/dp pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
-        ns.Print("/dp group - who in your group uses Dungeon Prep")
+        ns.Print("/dp group - who in your group uses Dungeon Prep   /dp guild - who in your guild does")
     end
 end
