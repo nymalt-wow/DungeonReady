@@ -13,7 +13,7 @@ local TOP = 76       -- where the step content starts (below header, banner and 
 local COLLAPSED = 38 -- height of the header bar alone
 local frame, bar, prog
 local cur = {}       -- widgets of the current step
-local legRows, nextRows, warnRows, wayRows = {}, {}, {}, {}
+local legRows, nextRows, warnRows, wayRows, grpRows = {}, {}, {}, {}, {}
 local current, legs, legsFrom, lastStepUid
 
 local function StepParts(e)
@@ -242,6 +242,9 @@ local function Build()
     frame.b1 = b1
 
     -- sections
+    frame.grpHead = UI.Text(frame, 11, C.gold)
+    frame.grpHead:SetText("Your group")
+    frame.grpLine = UI.Divider(frame)
     frame.travelHead = UI.Text(frame, 11, C.gold)
     frame.travelHead:SetText("Getting there")
     frame.travelLine = UI.Divider(frame)
@@ -285,6 +288,47 @@ local function Place(widget, y, x)
     widget:SetPoint("TOPLEFT", x or 12, -y)
 end
 
+-- lines for "Your group": each member with Dungeon Prep, and what they need
+function GD.GroupLines(e)
+    local out = {}
+    if not (ns.Comm and e) then return out end
+    local with, without = ns.Comm.Members()
+    if #with == 0 then return out end
+    local green, orange, grey = "|cff73d973", "|cffffa040", "|cff9d9d9d"
+    for _, w in ipairs(with) do
+        local text, right
+        if e.type == "enter" then
+            local miss = {}
+            for _, c in ipairs(PL.Checklist(e.dungeon)) do
+                if not c.insideStart and ns.Comm.MemberState(w.m, c.quest) == 0 then
+                    miss[#miss + 1] = ns.QuestTitle(c.quest, e.dungeon)
+                end
+            end
+            if #miss == 0 then
+                text, right = w.name, green .. "has every quest|r"
+            else
+                text = ("%s  %smissing: %s|r"):format(w.name, orange, table.concat(miss, ", "))
+                right = orange .. #miss .. " missing|r"
+            end
+        elseif e.quest and e.quest > 0 then
+            local st = ns.Comm.MemberState(w.m, e.quest)
+            local mine = Q.State(e.quest, e.dungeon)
+            if st == 3 then text, right = w.name, grey .. "has done it|r"
+            elseif st == 2 then text, right = w.name, green .. "ready to turn in|r"
+            elseif st == 1 then text, right = w.name, green .. "has it|r"
+            elseif st == 0 and (mine == 1 or mine == 2) then
+                text, right = w.name .. "  " .. grey .. "share it: quest log > Share|r", orange .. "needs it|r"
+            elseif st == 0 then text, right = w.name, orange .. "needs it too|r"
+            end
+        end
+        if text then out[#out + 1] = { text = text, right = right, icon = "do" } end
+    end
+    if #out > 0 and #without > 0 then
+        out[#out + 1] = { text = grey .. table.concat(without, ", ") .. ": no Dungeon Prep|r", icon = "lock" }
+    end
+    return out
+end
+
 function GD:Layout()
     if not frame then return end
     local e, idx = PL.Current()
@@ -324,6 +368,8 @@ function GD:Layout()
     for _, r in ipairs(nextRows) do r:Hide() end
     for _, r in ipairs(warnRows) do r:Hide() end
     for _, r in ipairs(wayRows) do r:Hide() end
+    for _, r in ipairs(grpRows) do r:Hide() end
+    frame.grpHead:Hide(); frame.grpLine:Hide()
     frame.wayBg:Hide(); frame.wayEdge:Hide(); frame.wayHead:Hide()
     local showCur = e ~= nil
     for _, w in pairs(cur) do w:SetShown(showCur) end
@@ -394,6 +440,31 @@ function GD:Layout()
         y = y + 28
         Place(frame.btns, y)
         y = y + 32
+
+        -- your group: who has this quest, who still needs it
+        local lines = GD.GroupLines(e)
+        if #lines > 0 then
+            Place(frame.grpHead, y)
+            frame.grpHead:Show()
+            frame.grpLine:ClearAllPoints()
+            frame.grpLine:SetPoint("TOPLEFT", 12, -(y + 14))
+            frame.grpLine:SetPoint("TOPRIGHT", -12, -(y + 14))
+            frame.grpLine:Show()
+            y = y + 22
+            for i, l in ipairs(lines) do
+                local r = Row(grpRows, frame, i, 12)
+                UI.SetIcon(r.icon, l.icon or "do")
+                r.text:SetText(l.text)
+                r.right:SetText(l.right or "")
+                r.text:SetWidth(W - 36 - 18 - 70)
+                local h = math.max(16, r.text:GetStringHeight())
+                r:SetHeight(h)
+                Place(r, y)
+                r:Show()
+                y = y + h + 1
+            end
+            y = y + 6
+        end
 
         -- on the way
         if not e.inside and ns.db.onTheWay then
@@ -914,7 +985,7 @@ function GD:Refresh()
 end
 
 -- header-only mode: hide everything below the header bar
-local content = { "dIcon", "banner", "btns", "travelHead", "travelLine", "tip", "nextHead", "nextLine",
+local content = { "dIcon", "banner", "btns", "grpHead", "grpLine", "travelHead", "travelLine", "tip", "nextHead", "nextLine",
     "wayBg", "wayEdge", "wayHead",
     "warnHead", "warnLine", "kit", "empty" }
 function GD:ShowContent(show)
@@ -930,6 +1001,7 @@ function GD:ShowContent(show)
         for _, r in ipairs(nextRows) do r:Hide() end
         for _, r in ipairs(warnRows) do r:Hide() end
         for _, r in ipairs(wayRows) do r:Hide() end
+        for _, r in ipairs(grpRows) do r:Hide() end
     end
 end
 

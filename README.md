@@ -9,6 +9,7 @@ A World of Warcraft: Forever addon that gathers every quest and pre-quest for th
 - Travel help: walking, flight paths, boats, passes between zones and cave entrances
 - Smart order across several dungeons, and warnings for quests that are hard to finish
 - Picks up where you are: quests you have done or are in the middle of are taken into account
+- Shares with your group and guild, silently: who still needs which quest, and the passes and cave entrances your addons have learned
 - Made for Alliance, works for Horde
 
 ## Install

@@ -1,0 +1,373 @@
+local _, ns = ...
+local C = {}
+ns.Comm = C
+ns:RegisterModule(C)
+
+----------------------------------------------------------------------
+-- Sharing between players who have Dungeon Prep. Hidden addon messages:
+-- nothing shows in chat, players without the addon never see them.
+--
+--  * guild:  learned passes and cave entrances, and the newest version
+--  * group:  the same, plus which dungeon quests each member has and has
+--            done, so the guide can say who still needs what
+--
+-- Messages (fields split by ";"):
+--   H;version;dataVersion;passes;caves;checksum;reply   hello
+--   P;zoneA;zoneB;x10;y10;marked                         a pass
+--   C;caveMap;zone;x10;y10;marked                        a cave entrance
+--   D;dataVersion;mask                                   dungeon quests done
+--   L;id:state,id:state,...                              dungeon quests in the log
+----------------------------------------------------------------------
+local PREFIX = "DungeonPrep"
+local SEND_GAP = 1.0 -- seconds between messages (the game throttles addon messages)
+local RELEASES = "github.com/nymalt-wow/DungeonPrep/releases"
+
+local queue = {}       -- { msg, chan, target }
+local trusted = {}     -- [sender] = true: seen on the guild or group channel
+local synced = {}      -- [sender] = true: our passes already sent to them this session
+local members = {}     -- [shortName] = { ver, log = {[q]=state}, done = {[q]=true}, dv }
+local newVersion       -- a newer version seen, told once
+local got = {}         -- [shortName] = count of new passes/caves, for one chat line
+local versions = {}    -- [shortName] = their Dungeon Prep version
+
+local function Short(name) return name and (Ambiguate and Ambiguate(name, "none") or name:match("^[^-]+")) end
+local function Me() return UnitName("player") end
+
+local function Send(msg, chan, target, first)
+    local item = { msg, chan, target }
+    if first then table.insert(queue, 1, item) else queue[#queue + 1] = item end
+end
+
+local function Flush()
+    local item = table.remove(queue, 1)
+    if not item then return end
+    local fn = C_ChatInfo and C_ChatInfo.SendAddonMessage or SendAddonMessage
+    if fn then pcall(fn, PREFIX, item[1], item[2], item[3]) end
+end
+
+local function GroupChannel()
+    if IsInRaid and IsInRaid() then return "RAID" end
+    if IsInGroup and IsInGroup() then return "PARTY" end
+end
+
+local function Num(v) return tonumber(v) end
+local function X10(v) return math.floor((v or 0) * 10 + 0.5) end
+
+----------------------------------------------------------------------
+-- Version
+----------------------------------------------------------------------
+local function Parts(v)
+    local a, b, c = tostring(v or ""):match("^(%d+)%.(%d+)%.?(%d*)")
+    return tonumber(a) or 0, tonumber(b) or 0, tonumber(c) or 0
+end
+function C.Newer(a, b) -- is version a newer than b?
+    local a1, a2, a3 = Parts(a)
+    local b1, b2, b3 = Parts(b)
+    if a1 ~= b1 then return a1 > b1 end
+    if a2 ~= b2 then return a2 > b2 end
+    return a3 > b3
+end
+local function SeeVersion(v)
+    if not v or not C.Newer(v, ns.VERSION) then return end
+    if newVersion and not C.Newer(v, newVersion) then return end
+    newVersion = v
+    ns.Print("version |cffe8b04a%s|r is out (you have %s). Get it at |cff7fbfff%s|r", v, ns.VERSION, RELEASES)
+end
+
+----------------------------------------------------------------------
+-- The dungeon quests, in a fixed order (the same data gives the same list)
+----------------------------------------------------------------------
+local questList, dataVersion
+local function Quests()
+    if questList then return questList, dataVersion end
+    local set = {}
+    for _, d in pairs(ns.dungeons) do
+        for _, s in ipairs(d.steps) do
+            if s.quest and s.quest > 0 then set[s.quest] = true end
+        end
+    end
+    questList = {}
+    for q in pairs(set) do questList[#questList + 1] = q end
+    table.sort(questList)
+    local sum = 0
+    for i, q in ipairs(questList) do sum = (sum + q * (i % 97 + 1)) % 999983 end
+    dataVersion = #questList .. "x" .. sum
+    return questList, dataVersion
+end
+
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function Encode(bits)
+    local out = {}
+    for i = 1, #bits, 6 do
+        local v = 0
+        for k = 0, 5 do if bits[i + k] then v = v + 2 ^ k end end
+        out[#out + 1] = B64:sub(v + 1, v + 1)
+    end
+    return table.concat(out)
+end
+local function Decode(str, n)
+    local bits = {}
+    for i = 1, #str do
+        local v = (B64:find(str:sub(i, i), 1, true) or 1) - 1
+        for k = 0, 5 do
+            bits[(i - 1) * 6 + k + 1] = v % 2 == 1
+            v = math.floor(v / 2)
+        end
+    end
+    return bits
+end
+
+local function DoneMessage()
+    local list, dv = Quests()
+    local bits = {}
+    for i, q in ipairs(list) do bits[i] = ns.Quests.IsCompleted(q) and true or false end
+    return "D;" .. dv .. ";" .. Encode(bits)
+end
+local function LogMessage()
+    local list = Quests()
+    local parts = {}
+    for _, q in ipairs(list) do
+        local st = ns.Quests.State(q)
+        if st == 1 or st == 2 then parts[#parts + 1] = q .. ":" .. st end
+    end
+    return "L;" .. table.concat(parts, ",")
+end
+
+----------------------------------------------------------------------
+-- Passes and caves
+----------------------------------------------------------------------
+local function Counts()
+    local np, nc, sum = 0, 0, 0
+    for _, p in ipairs(ns.db.passes or {}) do
+        np = np + 1
+        sum = (sum + p.a * 7 + p.b * 13 + math.floor(p.x or 0) * 31 + math.floor(p.y or 0) * 37) % 999983
+    end
+    for cave, c in pairs(ns.db.caves or {}) do
+        nc = nc + 1
+        sum = (sum + cave * 11 + math.floor(c.x or 0) * 29 + math.floor(c.y or 0) * 41) % 999983
+    end
+    return np, nc, sum
+end
+
+local function PassMsg(p)
+    return ("P;%d;%d;%d;%d;%d"):format(p.a, p.b, X10(p.x), X10(p.y), p.name and 1 or 0)
+end
+local function CaveMsg(cave, c)
+    return ("C;%d;%d;%d;%d;%d"):format(cave, c.map, X10(c.x), X10(c.y), c.marked and 1 or 0)
+end
+
+local function SendAllWays(chan, target)
+    for _, p in ipairs(ns.db.passes or {}) do
+        if p.a and p.b and p.x then Send(PassMsg(p), chan, target) end
+    end
+    for cave, c in pairs(ns.db.caves or {}) do
+        if c.map and c.x then Send(CaveMsg(cave, c), chan, target) end
+    end
+end
+
+local function Hello(chan, target, reply)
+    local _, dv = Quests()
+    local np, nc, sum = Counts()
+    Send(("H;%s;%s;%d;%d;%d;%d"):format(ns.VERSION, dv, np, nc, sum, reply and 1 or 0), chan, target, true)
+end
+
+-- a pass or cave this character just learned: tell guild and group
+function C.ShareNew(kind, entry, cave)
+    if not ns.db then return end
+    local msg = kind == "pass" and PassMsg(entry) or CaveMsg(cave, entry)
+    if ns.db.shareGuild and IsInGuild and IsInGuild() then Send(msg, "GUILD") end
+    local g = GroupChannel()
+    if ns.db.shareGroup and g then Send(msg, g) end
+end
+
+local notifyPending
+local function NoteGot(who)
+    got[who] = (got[who] or 0) + 1
+    if notifyPending then return end
+    notifyPending = true
+    C_Timer.After(5, function()
+        notifyPending = false
+        if ns.db.shareNotify then
+            for name, n in pairs(got) do
+                ns.Print("got %d new way%s (passes and cave entrances) from %s.", n, n == 1 and "" or "s", name)
+            end
+        end
+        wipe(got)
+        if ns.Guide then ns.Guide.dirtyLegs = true end
+        ns.RequestUpdate(0.5)
+    end)
+end
+
+----------------------------------------------------------------------
+-- Group: what each member has
+----------------------------------------------------------------------
+local function GroupNames()
+    local out = {}
+    local n = (GetNumGroupMembers and GetNumGroupMembers()) or 0
+    if n == 0 then return out end
+    local raid = IsInRaid and IsInRaid()
+    for i = 1, raid and n or (n - 1) do
+        local name = UnitName(raid and ("raid" .. i) or ("party" .. i))
+        if name and name ~= Me() then out[Short(name)] = true end
+    end
+    return out
+end
+
+local lastSent = {}  -- what we told the group last: { done, log }
+local sentTo = {}    -- [name] = true: members that have our state
+local stateTimer
+local function SendState(force)
+    local g = GroupChannel()
+    if not (g and ns.db.shareGroup) then return end
+    local done, log = DoneMessage(), LogMessage()
+    if force or done ~= lastSent.done then Send(done, g) end
+    if force or log ~= lastSent.log then Send(log, g) end
+    lastSent.done, lastSent.log = done, log
+end
+local function ScheduleState(force)
+    if stateTimer then stateTimer.force = stateTimer.force or force return end
+    stateTimer = { force = force }
+    C_Timer.After(2.5, function()
+        local f = stateTimer.force
+        stateTimer = nil
+        SendState(f)
+    end)
+end
+
+local function OnRoster()
+    local now = GroupNames()
+    for name in pairs(members) do if not now[name] then members[name] = nil end end
+    if not GroupChannel() then wipe(sentTo); wipe(lastSent) return end
+    local fresh = false
+    for name in pairs(now) do if not sentTo[name] then fresh = true; sentTo[name] = true end end
+    for name in pairs(sentTo) do if not now[name] then sentTo[name] = nil end end
+    if fresh and ns.db.shareGroup then
+        Hello(GroupChannel())
+        ScheduleState(true)
+    end
+    ns.RequestUpdate(0.5)
+end
+
+-- members of the group that use Dungeon Prep (and those that do not)
+function C.Members()
+    local out, without = {}, {}
+    for name in pairs(GroupNames()) do
+        local m = members[name]
+        if m and (m.done or m.log) then out[#out + 1] = { name = name, m = m, ver = versions[name] }
+        else without[#without + 1] = name end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    table.sort(without)
+    return out, without
+end
+
+-- 3 done, 2 ready to turn in, 1 in the log, 0 not taken, nil: not known
+function C.MemberState(m, q)
+    if not (m and q) then return end
+    if m.log and m.log[q] then return m.log[q] end
+    if m.done and m.done[q] then return 3 end
+    if m.done then return 0 end
+end
+
+----------------------------------------------------------------------
+-- Receive
+----------------------------------------------------------------------
+local function Allowed(chan, sender)
+    if chan == "GUILD" then return ns.db.shareGuild end
+    if chan == "PARTY" or chan == "RAID" or chan == "INSTANCE_CHAT" then return ns.db.shareGroup end
+    if chan == "WHISPER" then return trusted[sender] end
+end
+
+local handlers = {}
+handlers.H = function(f, chan, sender)
+    SeeVersion(f[2])
+    trusted[sender] = true
+    local name = Short(sender)
+    versions[name] = f[2]
+    if f[7] ~= "1" then
+        -- they just said hello: answer once, so they know us too
+        if chan == "GUILD" then Hello("WHISPER", sender, true)
+        elseif not sentTo[name] then sentTo[name] = true; ScheduleState(true) end
+    end
+    -- different ways? send ours (once per player and session)
+    local np, nc, sum = Counts()
+    local same = Num(f[4]) == np and Num(f[5]) == nc and Num(f[6]) == sum
+    if not same and not synced[sender] and (np + nc) > 0 then
+        synced[sender] = true
+        SendAllWays("WHISPER", sender)
+    end
+end
+handlers.P = function(f, chan, sender)
+    local a, b, x, y = Num(f[2]), Num(f[3]), Num(f[4]), Num(f[5])
+    if not (a and b and x and y) then return end
+    if ns.Travel.AddPass(a, b, x / 10, y / 10, f[6] == "1", Short(sender)) then NoteGot(Short(sender)) end
+end
+handlers.C = function(f, chan, sender)
+    local cave, zone, x, y = Num(f[2]), Num(f[3]), Num(f[4]), Num(f[5])
+    if not (cave and zone and x and y) then return end
+    if ns.Travel.AddCave(cave, zone, x / 10, y / 10, f[6] == "1" or nil, Short(sender)) then NoteGot(Short(sender)) end
+end
+handlers.D = function(f, chan, sender)
+    if chan == "GUILD" then return end
+    local list, dv = Quests()
+    local m = members[Short(sender)] or {}
+    members[Short(sender)] = m
+    m.dv = f[2]
+    m.done = nil -- other quest data (another version): only what is in their log counts
+    if f[2] == dv then
+        m.done = {}
+        local bits = Decode(f[3] or "", #list)
+        for i, q in ipairs(list) do if bits[i] then m.done[q] = true end end
+    end
+    ns.RequestUpdate(0.5)
+end
+handlers.L = function(f, chan, sender)
+    if chan == "GUILD" then return end
+    local m = members[Short(sender)] or {}
+    members[Short(sender)] = m
+    m.log = {}
+    for q, st in (f[2] or ""):gmatch("(%d+):(%d)") do m.log[tonumber(q)] = tonumber(st) end
+    ns.RequestUpdate(0.5)
+end
+
+function C.Receive(prefix, msg, chan, sender)
+    if prefix ~= PREFIX or not msg or not sender then return end
+    if Short(sender) == Me() then return end
+    if not Allowed(chan, sender) then return end
+    local f = { strsplit(";", msg) }
+    local h = handlers[f[1]]
+    if h then h(f, chan, sender) end
+end
+
+----------------------------------------------------------------------
+-- Init
+----------------------------------------------------------------------
+function C:Init()
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+    elseif RegisterAddonMessagePrefix then
+        RegisterAddonMessagePrefix(PREFIX)
+    end
+    ns:On("CHAT_MSG_ADDON", C.Receive)
+    ns:On("GROUP_ROSTER_UPDATE", function() C_Timer.After(1, OnRoster) end)
+    for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED" }) do
+        ns:On(e, function() if GroupChannel() then ScheduleState(false) end end)
+    end
+    if C_Timer.NewTicker then C_Timer.NewTicker(SEND_GAP, Flush) end
+    -- say hello to the guild a little after login
+    C_Timer.After(15, function()
+        if ns.db.shareGuild and IsInGuild and IsInGuild() then Hello("GUILD") end
+        OnRoster()
+    end)
+end
+
+-- for /dp group
+function C.PrintGroup()
+    if not GroupChannel() then ns.Print("you are not in a group.") return end
+    local with, without = C.Members()
+    for _, w in ipairs(with) do ns.Print("  %s - Dungeon Prep %s", w.name, w.ver or "?") end
+    for _, n in ipairs(without) do ns.Print("  %s - |cff9d9d9dno Dungeon Prep (or not heard from yet)|r", n) end
+end
+
+-- test hooks
+C._queue, C._members, C._Flush, C._Decode, C._Encode = queue, members, Flush, Decode, Encode

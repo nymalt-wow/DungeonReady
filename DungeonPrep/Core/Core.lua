@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.9.7"
+ns.VERSION = "0.10.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"
@@ -66,6 +66,9 @@ local DB_DEFAULTS = {
     includeOptional = false,-- long chains and rare drops in the route too
     useHearth = true,       -- hearthstone in routes
     levelsAbove = 3,        -- a dungeon shows as "almost" up to this many levels early
+    shareGroup = true,      -- share quest status and learned ways with your group
+    shareGuild = true,      -- share learned ways with your guild (and hear about new versions)
+    shareNotify = true,     -- a chat line when others gave you new ways
 }
 local CHAR_DEFAULTS = {
     known = {},        -- [nodeID] = true: flight paths this character has
@@ -230,6 +233,8 @@ SlashCmdList.DUNGEONPREP = function(msg)
         ns.Marker.TogglePlates()
     elseif msg == "here" then
         ns.Travel.PrintHere()
+    elseif msg == "group" then
+        ns.Comm.PrintGroup()
     elseif msg == "pass" then
         ns.Travel.MarkPass()
     elseif msg == "options" or msg == "config" or msg == "settings" then
@@ -246,5 +251,6 @@ SlashCmdList.DUNGEONPREP = function(msg)
         ns.Print("/dp replan - rebuild route   /dp flights - known flight paths   /dp reset - clear manual checks")
         ns.Print("/dp options - settings (also in Options > AddOns > Dungeon Prep)")
         ns.Print("/dp pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
+        ns.Print("/dp group - who in your group uses Dungeon Prep")
     end
 end

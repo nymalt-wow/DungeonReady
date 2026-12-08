@@ -188,7 +188,7 @@ local function Build()
     scroll:SetScrollChild(content)
 
     Heading("General")
-    Note("|cffe8b04a/dp|r  open the guide (or the dungeon list)\n|cffe8b04a/dp pick|r  choose dungeons\n|cffe8b04a/dp next|r  mark the step done\n|cffe8b04a/dp replan|r  plan the route again\n|cffe8b04a/dp arrow|r  show or hide the arrow\n|cffe8b04a/dp pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dp options|r  this page", "GameFontHighlight")
+    Note("|cffe8b04a/dp|r  open the guide (or the dungeon list)\n|cffe8b04a/dp pick|r  choose dungeons\n|cffe8b04a/dp next|r  mark the step done\n|cffe8b04a/dp replan|r  plan the route again\n|cffe8b04a/dp arrow|r  show or hide the arrow\n|cffe8b04a/dp pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dp group|r  who in your group uses Dungeon Prep\n|cffe8b04a/dp options|r  this page", "GameFontHighlight")
     Check("showMinimap", "Show minimap button")
     Check("reopen", "Open the guide again after login or reload", "If it was open when you left.")
 
@@ -233,6 +233,12 @@ local function Build()
     Check("includeOptional", "Include optional quests", "Long attunement chains and rare book drops.")
     Check("useHearth", "Use the hearthstone in routes")
     Stepper("levelsAbove", "Show a dungeon as \"almost\" this many levels early", Range(0, 6, 1), tostring)
+
+    Heading("Sharing")
+    Note("Other players with Dungeon Prep get what your addon has learned, without any chat messages.", "GameFontDisableSmall")
+    Check("shareGroup", "Share with my group", "Which dungeon quests each of you has, and passes and cave entrances.")
+    Check("shareGuild", "Share with my guild", "Passes and cave entrances, and a note when a new version is out.")
+    Check("shareNotify", "Tell me when I get something new", "One line in the chat.")
 
     Heading("Reset")
     Buttons({

@@ -225,12 +225,37 @@ local function LearnPass(zA, zB, pos, name)
     for _, p in ipairs(ns.db.passes) do
         local pp = G.Pos(p)
         if PairKey(p.a, p.b) == PairKey(zA, zB) and pp and G.Dist(pp, pos) < PASS_MERGE then
-            if name then p.x, p.y, p.name, p.a, p.b, p.map = x, y, name, zA, zB, zA end -- marked by hand: take it
+            if name then -- marked by hand: take it
+                p.x, p.y, p.name, p.a, p.b, p.map, p.from = x, y, name, zA, zB, zA, nil
+                if ns.Comm then ns.Comm.ShareNew("pass", p) end
+            end
             return
         end
     end
-    table.insert(ns.db.passes, { a = zA, b = zB, map = zA, x = x, y = y, name = name })
+    local p = { a = zA, b = zB, map = zA, x = x, y = y, name = name }
+    table.insert(ns.db.passes, p)
     ns.Print("learned the way from %s into %s.", G.ZoneName(zA), G.ZoneName(zB))
+    if ns.Comm then ns.Comm.ShareNew("pass", p) end
+end
+
+-- a pass someone else learned (group / guild): true when it is new to us
+function T.AddPass(a, b, x, y, marked, from)
+    if not (a and b and x and y) then return end
+    local pos = G.Pos({ map = a, x = x, y = y })
+    if not pos then return end
+    ns.db.passes = ns.db.passes or {}
+    for _, p in ipairs(ns.db.passes) do
+        local pp = G.Pos(p)
+        if PairKey(p.a, p.b) == PairKey(a, b) and pp and G.Dist(pp, pos) < PASS_MERGE then
+            if marked and not p.name then
+                p.x, p.y, p.map, p.a, p.b, p.name, p.from = x, y, a, a, b, "marked pass", from
+                return true
+            end
+            return false
+        end
+    end
+    table.insert(ns.db.passes, { a = a, b = b, map = a, x = x, y = y, name = marked and "marked pass" or nil, from = from })
+    return true
 end
 
 -- the cave map a place lies in (when the game has one there)
@@ -263,8 +288,21 @@ local function LearnCave(cave, zone, pos, name)
     ns.db.caves = ns.db.caves or {}
     local old = ns.db.caves[cave]
     if old and not name then return end -- keep the first (or the one marked by hand)
-    ns.db.caves[cave] = { map = zone, x = x, y = y, name = (G.ZoneName(cave) or "the cave") .. " (entrance)" }
+    local c = { map = zone, x = x, y = y, name = (G.ZoneName(cave) or "the cave") .. " (entrance)", marked = name and true or nil }
+    ns.db.caves[cave] = c
     ns.Print("learned the entrance of %s.", G.ZoneName(cave))
+    if ns.Comm then ns.Comm.ShareNew("cave", c, cave) end
+end
+
+-- a cave entrance someone else learned: true when it is new to us
+function T.AddCave(cave, zone, x, y, marked, from)
+    if not (cave and zone and x and y) then return end
+    ns.db.caves = ns.db.caves or {}
+    local old = ns.db.caves[cave]
+    if old and (old.marked or not marked) then return false end
+    ns.db.caves[cave] = { map = zone, x = x, y = y, name = (G.ZoneName(cave) or "the cave") .. " (entrance)",
+        marked = marked or nil, from = from }
+    return true
 end
 
 function T.MarkPass()
