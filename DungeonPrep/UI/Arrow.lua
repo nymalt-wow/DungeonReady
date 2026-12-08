@@ -1,0 +1,253 @@
+local _, ns = ...
+local A = {}
+ns.Arrow = A
+ns:RegisterModule(A)
+local G = ns.Geo
+
+----------------------------------------------------------------------
+-- Our own direction arrow. Map waypoints (and TomTom's arrow) stop
+-- working in caves and other sub-maps, because you are no longer on the
+-- zone map. This arrow works from world positions, so it keeps pointing
+-- in caves too. Drag it to move it; /dp arrow shows or hides it.
+----------------------------------------------------------------------
+local frame, target
+local ARRIVED = 8 -- yards
+
+local function Build()
+    frame = CreateFrame("Frame", "DungeonPrepArrow", UIParent)
+    frame:SetSize(64, 84)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        ns.db.arrowPos = { p, rp, x, y }
+    end)
+    local pos = ns.db.arrowPos
+    if pos then frame:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else frame:SetPoint("TOP", 0, -120) end
+
+    frame.tex = frame:CreateTexture(nil, "ARTWORK")
+    frame.tex:SetTexture(ns.MEDIA .. "arrow_dp")
+    frame.tex:SetSize(28, 56)
+    frame.tex:SetPoint("TOP")
+    frame.name = frame:CreateFontString(nil, "OVERLAY")
+    frame.name:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+    frame.name:SetTextColor(1, 0.87, 0.55)
+    frame.name:SetPoint("TOP", frame.tex, "BOTTOM", 0, -2)
+    frame.dist = frame:CreateFontString(nil, "OVERLAY")
+    frame.dist:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+    frame.dist:SetTextColor(0.85, 0.85, 0.85)
+    frame.dist:SetPoint("TOP", frame.name, "BOTTOM", 0, -1)
+
+    local acc = 0
+    frame:SetScript("OnUpdate", function(self, el)
+        acc = acc + el
+        if acc < 0.05 then return end
+        acc = 0
+        A.Update()
+    end)
+    frame:Hide()
+end
+
+-- where the target is from you: yards east, yards north, distance
+local function Offset()
+    if not (target and target.pos) then return end
+    local me = G.PlayerPos()
+    if not (me and me.cont == target.pos.cont) then return end
+    local dx, dy = target.pos.wx - me.wx, target.pos.wy - me.wy
+    local d = math.sqrt(dx * dx + dy * dy)
+    -- which world axis is east and which is north: measured on the map you
+    -- are on (one step east, one step north), so no axis order is assumed
+    local _, ex, ey = G.World(me.map, me.x + 1, me.y)
+    local _, nx, ny = G.World(me.map, me.x, me.y - 1)
+    if not (ex and nx) then return end
+    ex, ey, nx, ny = ex - me.wx, ey - me.wy, nx - me.wx, ny - me.wy
+    local ue = math.sqrt(ex * ex + ey * ey)
+    local un = math.sqrt(nx * nx + ny * ny)
+    local east = (dx * ex + dy * ey) / (ue * ue) * ue
+    local north = (dx * nx + dy * ny) / (un * un) * un
+    return east, north, d
+end
+
+function A.Update()
+    if not (frame and target) then return end
+    local facing = GetPlayerFacing and GetPlayerFacing()
+    local east, north, d = Offset()
+    if not (facing and east) then
+        frame.tex:SetAlpha(0.3)
+        frame.dist:SetText(IsInInstance() and "" or "?")
+        return
+    end
+    if d < (target.radius or ARRIVED) then
+        frame.tex:SetAlpha(0.3)
+        frame.dist:SetText("|cff73d973you are there|r")
+        return
+    end
+    frame.tex:SetAlpha(1)
+    -- facing: 0 = north, growing counter-clockwise (toward west)
+    local bearing = math.atan2(-east, north)
+    local rel = bearing - facing
+    frame.tex:SetRotation(rel + math.pi) -- the art points down
+    frame.dist:SetText(d >= 1000 and ("%.1f km"):format(d / 1000) or ("%d yd"):format(d))
+end
+
+-- called by the waypoint code: where the guide sends you now
+function A.Set(map, x, y, title, radius)
+    if not frame then return end
+    local pos = G.Pos({ map = map, x = x, y = y })
+    if not pos then A.Clear() return end
+    target = { pos = pos, title = title, map = map, x = x, y = y, radius = radius }
+    frame.name:SetText(title or "")
+    if A.Wanted() then frame:Show() else frame:Hide() end
+    A.Update()
+    A.UpdatePins()
+end
+
+-- our arrow on screen? (Options: arrow to use; /dp arrow hides it too)
+function A.Wanted()
+    return (ns.db.arrowMode or "dp") == "dp" and ns.db.arrowShown ~= false
+end
+
+function A.ApplySettings()
+    if not frame then return end
+    frame:SetScale(ns.db.arrowScale or 1)
+    frame:SetMovable(not ns.db.arrowLock)
+    if ns.db.arrowLock then frame:RegisterForDrag() else frame:RegisterForDrag("LeftButton") end
+    frame:SetShown(target ~= nil and A.Wanted())
+    A.UpdatePins()
+end
+
+function A.ResetPosition()
+    ns.db.arrowPos = nil
+    if frame then frame:ClearAllPoints(); frame:SetPoint("TOP", 0, -120) end
+end
+
+function A.Clear()
+    target = nil
+    if frame then frame:Hide() end
+    A.UpdatePins()
+end
+
+----------------------------------------------------------------------
+-- Map marks: the arrow's target as a Dungeon Prep mark on the world map
+-- and on the minimap. They go away when you get there.
+----------------------------------------------------------------------
+local mapPin, miniPin
+local OUTDOOR = { 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 } -- minimap width in yards per zoom
+local INDOOR = { 300, 240, 180, 120, 80, 50 }
+
+local function MakePin(parent, size, name)
+    local f = CreateFrame("Frame", name, parent)
+    f:SetSize(size, size)
+    f.ring = f:CreateTexture(nil, "OVERLAY")
+    f.ring:SetTexture(ns.MEDIA .. "target_ring")
+    f.ring:SetAllPoints()
+    f.logo = f:CreateTexture(nil, "OVERLAY", nil, 1)
+    f.logo:SetTexture(ns.MEDIA .. "logo")
+    f.logo:SetPoint("CENTER")
+    f.logo:SetSize(size * 0.62, size * 0.62)
+    f:EnableMouse(true)
+    f:SetScript("OnEnter", function(self)
+        if not target then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Dungeon Prep", 1, 0.82, 0)
+        GameTooltip:AddLine(target.title or "", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    f:Hide()
+    return f
+end
+
+local function WorldPin()
+    local wm = WorldMapFrame
+    local child = wm and wm.ScrollContainer and wm.ScrollContainer.Child
+    if not (child and wm:IsShown() and target and not target.arrived and target.pos and ns.db.mapPin) then
+        if mapPin then mapPin:Hide() end
+        return
+    end
+    mapPin = mapPin or MakePin(child, 26, "DungeonPrepMapPin")
+    local m = wm.GetMapID and wm:GetMapID()
+    local x, y
+    if m == target.map then
+        x, y = target.x / 100, target.y / 100
+    elseif m and C_Map.GetMapPosFromWorldPos then
+        local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, target.pos.cont, CreateVector2D(target.pos.wx, target.pos.wy), m)
+        if ok and pos then x, y = pos.x, pos.y end
+    end
+    if not x or x < 0 or x > 1 or y < 0 or y > 1 then mapPin:Hide() return end
+    local w, h = child:GetSize()
+    local scale = wm.ScrollContainer.GetCanvasScale and wm.ScrollContainer:GetCanvasScale() or 1
+    local size = 26 / (scale > 0 and scale or 1)
+    mapPin:SetSize(size, size)
+    mapPin.logo:SetSize(size * 0.62, size * 0.62)
+    mapPin:ClearAllPoints()
+    mapPin:SetPoint("CENTER", child, "TOPLEFT", x * w, -y * h)
+    mapPin:SetFrameLevel(child:GetFrameLevel() + 2000)
+    mapPin:Show()
+end
+
+local function MiniPin()
+    if not (Minimap and target and not target.arrived and ns.db.miniPin) then
+        if miniPin then miniPin:Hide() end
+        return
+    end
+    local east, north = Offset()
+    if not east then if miniPin then miniPin:Hide() end return end
+    miniPin = miniPin or MakePin(Minimap, 18, "DungeonPrepMiniPin")
+    local zoom = (Minimap:GetZoom() or 0) + 1
+    local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom] or 466
+    local r = Minimap:GetWidth() / 2
+    local px, py = east / (yards / 2) * r, north / (yards / 2) * r
+    if GetCVar and GetCVar("rotateMinimap") == "1" then
+        local a = -(GetPlayerFacing and GetPlayerFacing() or 0)
+        px, py = px * math.cos(a) - py * math.sin(a), px * math.sin(a) + py * math.cos(a)
+    end
+    local dist = math.sqrt(px * px + py * py)
+    local edge = r - 8
+    if dist > edge then
+        px, py = px / dist * edge, py / dist * edge
+        miniPin:SetAlpha(0.75) -- further away: at the edge, in its direction
+    else
+        miniPin:SetAlpha(1)
+    end
+    miniPin:ClearAllPoints()
+    miniPin:SetPoint("CENTER", Minimap, "CENTER", px, py)
+    miniPin:SetFrameLevel(Minimap:GetFrameLevel() + 20)
+    miniPin:Show()
+end
+
+function A.UpdatePins()
+    if target and not target.arrived then
+        local _, _, d = Offset()
+        if d and d < (target.radius or ARRIVED) then target.arrived = true end -- there: the marks go away
+    end
+    WorldPin()
+    MiniPin()
+end
+
+function A.Toggle()
+    ns.db.arrowShown = ns.db.arrowShown == false
+    if A.Wanted() and target then frame:Show() else frame:Hide() end
+    ns.Print("direction arrow %s.", ns.db.arrowShown and "on" or "off")
+end
+
+function A:Init()
+    Build()
+    frame:SetScale(ns.db.arrowScale or 1)
+    if ns.db.arrowLock then frame:SetMovable(false); frame:RegisterForDrag() end
+    -- the marks move with you (minimap) and with the map you look at
+    local driver, acc = CreateFrame("Frame"), 0
+    driver:SetScript("OnUpdate", function(_, el)
+        acc = acc + el
+        if acc < 0.1 then return end
+        acc = 0
+        if target or (mapPin and mapPin:IsShown()) or (miniPin and miniPin:IsShown()) then A.UpdatePins() end
+    end)
+    if WorldMapFrame then
+        WorldMapFrame:HookScript("OnShow", function() A.UpdatePins() end)
+        if WorldMapFrame.OnMapChanged then hooksecurefunc(WorldMapFrame, "OnMapChanged", function() A.UpdatePins() end) end
+    end
+end

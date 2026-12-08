@@ -1,0 +1,572 @@
+local _, ns = ...
+local T = {}
+ns.Travel = T
+ns:RegisterModule(T)
+local G = ns.Geo
+
+----------------------------------------------------------------------
+-- Travel: how to get from where you are to the next step.
+--  * flight paths: the game only tells an addon which flight paths a
+--    character has while the flight map is open, so every visit to a
+--    flight master is remembered (DungeonPrepCharDB.known).
+--  * hearthstone: its location is remembered when you bind it, or the
+--    first time you hearth there.
+--  * boats/zeppelins/tram: Data\Travel.lua
+-- The route is a shortest path (Dijkstra) over: you, the target, your
+-- known flight masters, the docks and your hearthstone.
+----------------------------------------------------------------------
+local RUN = 7            -- yards / second on foot
+local MOUNT = 11.2       -- with a mount (60%)
+local FLY = 30           -- flight speed (yards / s)
+local FLY_DETOUR = 1.3   -- flight paths are not straight lines
+local FLY_OVERHEAD = 20  -- talking to the flight master, landing
+local HEARTH_CAST = 12
+local HEARTHSTONE = 6948
+local NEAR = 40          -- "you are there" (yards)
+
+local function Speed()
+    if (UnitLevel("player") or 1) >= 40 then return MOUNT end
+    return RUN
+end
+
+----------------------------------------------------------------------
+-- Flight masters
+----------------------------------------------------------------------
+local function FactionTable()
+    local f = ns.PlayerFaction() or "?"
+    ns.db.flights[f] = ns.db.flights[f] or {}
+    return ns.db.flights[f]
+end
+
+local STATE_CURRENT = Enum and Enum.FlightPathState and Enum.FlightPathState.Current or 0
+local STATE_REACHABLE = Enum and Enum.FlightPathState and Enum.FlightPathState.Reachable or 1
+
+local function SaveNode(map, node)
+    if not (node and node.nodeID and node.position) then return end
+    local x, y = node.position.x * 100, node.position.y * 100
+    local c = G.World(map, x, y)
+    if not c then return end
+    local name = (node.name or ""):gsub(",.*$", "") -- "Sentinel Hill, Westfall" -> "Sentinel Hill"
+    FactionTable()[node.nodeID] = { name = name, full = node.name, map = map, x = x, y = y }
+end
+
+local function FactionOK(node)
+    local fac = node.faction
+    if not fac or not (Enum and Enum.FlightPathFaction) then return true end
+    if fac == Enum.FlightPathFaction.Neutral then return true end
+    local mine = ns.PlayerFaction() == "Horde" and Enum.FlightPathFaction.Horde or Enum.FlightPathFaction.Alliance
+    return fac == mine
+end
+
+-- every flight master of both continents (positions only)
+local function SeedAll()
+    if not (C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then return end
+    for _, cont in ipairs({ 1414, 1415 }) do -- Kalimdor, Eastern Kingdoms
+        for _, n in ipairs(ns.Try(C_TaxiMap.GetTaxiNodesForMap, cont) or {}) do
+            if FactionOK(n) and not FactionTable()[n.nodeID] then SaveNode(cont, n) end
+        end
+    end
+end
+
+local function OnTaxiMap()
+    local map = GetTaxiMapID and GetTaxiMapID()
+    if not (map and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes) then return end
+    local known, new = ns.cdb.known, 0
+    for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
+        SaveNode(map, n)
+        if n.state == STATE_CURRENT or n.state == STATE_REACHABLE then
+            if not known[n.nodeID] then new = new + 1 end
+            known[n.nodeID] = true
+        end
+    end
+    if ns.Guide then ns.Guide.dirtyLegs = true end -- plan the trip again with these flights
+    if new > 0 then
+        ns.Print("learned %d flight path(s) for this character.", new)
+    end
+    ns.RequestUpdate(0.5)
+end
+
+function T.FlightInfo(id) return FactionTable()[id] end
+
+-- known flight masters as positions
+-- Until the flight map has been opened once on this character we do not
+-- know which flight paths it has: then every flight master of the faction
+-- is used, and the legs say "if you have it".
+function T.FlightsLearned() return next(ns.cdb.known) ~= nil end
+
+local function KnownFlights()
+    local out = {}
+    local learned = T.FlightsLearned()
+    for id, f in pairs(FactionTable()) do
+        if not learned or ns.cdb.known[id] then
+            local p = G.Pos(f)
+            if p then
+                p.name, p.id, p.guess = f.name, id, not learned
+                out[#out + 1] = p
+            end
+        end
+    end
+    return out
+end
+T.KnownFlights = KnownFlights
+
+-- a flight master near a place that this character does not have yet
+function T.UnknownFlightNear(pos, maxYards)
+    local best, bestD
+    for id, f in pairs(FactionTable()) do
+        if not ns.cdb.known[id] then
+            local p = G.Pos(f)
+            local d = G.Dist(pos, p)
+            if d < (maxYards or 600) and (not bestD or d < bestD) then best, bestD = f, d end
+        end
+    end
+    return best, bestD
+end
+
+----------------------------------------------------------------------
+-- Hearthstone
+----------------------------------------------------------------------
+local function BindName() return GetBindLocation and GetBindLocation() end
+
+local function SaveBindHere()
+    local map, x, y = G.Player()
+    if map then ns.cdb.bind = { name = BindName(), map = map, x = x, y = y } end
+end
+
+function T.Bind()
+    local b = ns.cdb.bind
+    local name = BindName()
+    if b and b.map and (not name or b.name == name) then return b end
+end
+
+function T.HearthReady()
+    if not ns.db.useHearth then return false end -- Options: no hearthstone in routes
+    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+    local ok, n = pcall(count, HEARTHSTONE)
+    if not ok or not n or n == 0 then return false end
+    local cd = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+    local ok2, start, duration = pcall(cd, HEARTHSTONE)
+    if not ok2 or not start then return true end
+    return start == 0 or (start + duration - GetTime()) <= 30
+end
+
+----------------------------------------------------------------------
+-- Init
+----------------------------------------------------------------------
+function T:Init()
+    ns:On("TAXIMAP_OPENED", function() C_Timer.After(0.2, OnTaxiMap) end)
+    ns:On("HEARTHSTONE_BOUND", function() C_Timer.After(0.5, SaveBindHere) end)
+    ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
+        if unit == "player" and spellID == 8690 then
+            -- learn the hearthstone place when we land there
+            C_Timer.After(3, function()
+                local b = ns.cdb.bind
+                if not (b and b.map and b.name == BindName()) then SaveBindHere() end
+            end)
+        end
+    end)
+    C_Timer.After(3, SeedAll)
+    if C_Timer.NewTicker then
+        C_Timer.NewTicker(1, function()
+            local ok, err = pcall(T.Sample)
+            if not ok and not T.sampleWarned then T.sampleWarned = true; ns.Print("pass learning stopped: %s", tostring(err)) end
+        end)
+    end
+end
+
+----------------------------------------------------------------------
+-- Passes and cave entrances. The arrow points straight at its target, so
+-- between zones it runs into the mountains, and a quest NPC in a cave is
+-- straight down through the rock. So the way in is learned as you travel:
+--  * riding from one zone into another: the spot where you crossed
+--  * walking into a cave: its mouth
+-- /dp pass marks the spot you stand on (used at the next crossing / cave).
+----------------------------------------------------------------------
+local PASS_MERGE = 300 -- yards: the same pass learned again
+local MARK_RANGE = 600 -- yards: /dp pass belongs to a crossing this close
+local pending          -- /dp pass: { pos, at }
+local lastCross        -- the last zone crossing / cave entry: { zA, zB, cave, zone, pos, at }
+
+local function PairKey(a, b)
+    if a > b then a, b = b, a end
+    return a .. ":" .. b
+end
+
+-- all passes as positions: learned ones replace a written one close by
+function T.Passes()
+    local out, learned = {}, ns.db.passes or {}
+    for _, p in ipairs(learned) do
+        local pos = G.Pos(p)
+        if pos then
+            pos.isPass, pos.zA, pos.zB, pos.name = true, p.a, p.b, p.name
+            out[#out + 1] = pos
+        end
+    end
+    for _, p in ipairs(ns.PASSES or {}) do
+        local pos = G.Pos(p)
+        if pos then
+            local replaced = false
+            for _, l in ipairs(out) do
+                if PairKey(l.zA, l.zB) == PairKey(p.a, p.b) and G.Dist(l, pos) < 600 then replaced = true break end
+            end
+            if not replaced then
+                pos.isPass, pos.zA, pos.zB, pos.name = true, p.a, p.b, p.name
+                out[#out + 1] = pos
+            end
+        end
+    end
+    return out
+end
+
+local function LearnPass(zA, zB, pos, name)
+    local x, y = G.MapPos(pos, zA)
+    if not x then return end
+    ns.db.passes = ns.db.passes or {}
+    for _, p in ipairs(ns.db.passes) do
+        local pp = G.Pos(p)
+        if PairKey(p.a, p.b) == PairKey(zA, zB) and pp and G.Dist(pp, pos) < PASS_MERGE then
+            if name then p.x, p.y, p.name, p.a, p.b, p.map = x, y, name, zA, zB, zA end -- marked by hand: take it
+            return
+        end
+    end
+    table.insert(ns.db.passes, { a = zA, b = zB, map = zA, x = x, y = y, name = name })
+    ns.Print("learned the way from %s into %s.", G.ZoneName(zA), G.ZoneName(zB))
+end
+
+-- the cave map a place lies in (when the game has one there)
+function T.CaveAt(place)
+    if not (place and place.map and C_Map and C_Map.GetMapInfoAtPosition) then return end
+    local zone = G.ZoneOf(place.map)
+    local ok, info = pcall(C_Map.GetMapInfoAtPosition, zone, place.x / 100, place.y / 100)
+    if ok and info and info.mapID ~= zone and info.mapType and info.mapType > 3 then return info.mapID, info.name end
+end
+
+function T.CaveEntrance(cave, near)
+    local c = cave and ns.db.caves and ns.db.caves[cave]
+    if not c and near then
+        -- a written entrance close to where the cave is
+        local bd
+        for _, w in ipairs(ns.CAVES or {}) do
+            local wp = G.Pos(w)
+            local d = wp and G.Dist(wp, near)
+            if d and d < 800 and (not bd or d < bd) then c, bd = w, d end
+        end
+    end
+    local pos = c and G.Pos(c)
+    if pos then pos.isCave, pos.caveMap, pos.name = true, cave, c.name end
+    return pos
+end
+
+local function LearnCave(cave, zone, pos, name)
+    local x, y = G.MapPos(pos, zone)
+    if not x then return end
+    ns.db.caves = ns.db.caves or {}
+    local old = ns.db.caves[cave]
+    if old and not name then return end -- keep the first (or the one marked by hand)
+    ns.db.caves[cave] = { map = zone, x = x, y = y, name = (G.ZoneName(cave) or "the cave") .. " (entrance)" }
+    ns.Print("learned the entrance of %s.", G.ZoneName(cave))
+end
+
+function T.MarkPass()
+    local pos = G.PlayerPos()
+    if not pos then ns.Print("no position here.") return end
+    -- just came through? then this spot is that crossing's pass
+    if lastCross and GetTime() - lastCross.at < 180 and G.Dist(lastCross.pos, pos) < MARK_RANGE then
+        if lastCross.cave then LearnCave(lastCross.cave, lastCross.zone, pos, true)
+        else LearnPass(lastCross.zA, lastCross.zB, pos, "marked pass") end
+        ns.Print("saved this spot as the way between %s and %s.", G.ZoneName(lastCross.zA or lastCross.zone),
+            G.ZoneName(lastCross.zB or lastCross.cave))
+        lastCross = nil
+        return
+    end
+    pending = { pos = pos, at = GetTime() }
+    ns.Print("marked this spot. Now ride through the pass into the next zone, or walk into the cave - it is saved when you get there.")
+end
+
+-- every second: did you just cross into another zone, or walk into a cave?
+local last
+function T.Sample()
+    if (UnitOnTaxi and UnitOnTaxi("player")) or IsInInstance() then last = nil return end
+    local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local pos = G.PlayerPos()
+    if not (map and pos) then return end
+    local zone = G.ZoneOf(map)
+    if last and last.pos.cont == pos.cont and G.Dist(last.pos, pos) < 80 then
+        local mark = pending and GetTime() - pending.at < 900 and G.Dist(pending.pos, pos) < MARK_RANGE and pending.pos
+        if zone ~= last.zone and last.zone and zone then
+            LearnPass(last.zone, zone, mark or last.pos, mark and "marked pass" or nil)
+            lastCross = { zA = last.zone, zB = zone, pos = last.pos, at = GetTime() }
+            if mark then pending = nil end
+        elseif zone == last.zone and map ~= zone and last.map == last.zone then
+            LearnCave(map, zone, mark or last.pos, mark and true or nil)
+            lastCross = { cave = map, zone = zone, pos = last.pos, at = GetTime() }
+            if mark then pending = nil end
+        end
+    end
+    last = { pos = pos, map = map, zone = zone }
+end
+
+----------------------------------------------------------------------
+-- Cheap travel estimate (seconds) between two positions, used to sort
+-- many steps. Each position may carry .fp = nearest known flight master.
+----------------------------------------------------------------------
+local CROSS_CONTINENT = 900
+function T.AttachNearestFlight(pos, flights)
+    if not pos then return end
+    local best, bestD
+    for _, f in ipairs(flights) do
+        local d = G.Dist(pos, f)
+        if not bestD or d < bestD then best, bestD = f, d end
+    end
+    pos.fp, pos.fpDist = best, bestD
+end
+
+-- same continent: on foot, or via the nearest flight masters
+local function SameCont(a, b)
+    local sp = Speed()
+    local walk = G.Dist(a, b) / sp
+    if a.fp and b.fp and a.fp ~= b.fp then
+        local fly = a.fpDist / sp + G.Dist(a.fp, b.fp) * FLY_DETOUR / FLY + FLY_OVERHEAD + b.fpDist / sp
+        if fly < walk then return fly end
+    end
+    return walk
+end
+
+-- Docks as positions (with their nearest flight master), built once per
+-- plan by T.PrepareEstimates(); used to price a change of continent.
+local estPorts
+function T.PrepareEstimates(flights)
+    estPorts = {}
+    local faction = ns.PlayerFaction()
+    local pos = {}
+    for key, p in pairs(ns.PORTS) do
+        local q = p.map and p.x and G.Pos(p)
+        if q then T.AttachNearestFlight(q, flights); pos[key] = q end
+    end
+    for _, t in ipairs(ns.TRANSPORTS) do
+        local a, b = pos[t.a], pos[t.b]
+        if a and b and (not t.faction or t.faction == faction) then
+            table.insert(estPorts, { a, b, t.minutes * 60 })
+            if not t.oneway then table.insert(estPorts, { b, a, t.minutes * 60 }) end
+        end
+    end
+end
+
+function T.Estimate(a, b)
+    if not (a and b) then return 300 end
+    if a.cont == b.cont then return SameCont(a, b) end
+    -- another continent: best single boat/zeppelin crossing
+    local best
+    for _, e in ipairs(estPorts or {}) do
+        local pa, pb = e[1], e[2]
+        if pa.cont == a.cont and pb.cont == b.cont then
+            local c = SameCont(a, pa) + e[3] + SameCont(pb, b)
+            if not best or c < best then best = c end
+        end
+    end
+    return best or CROSS_CONTINENT
+end
+
+-- With the hearthstone (once): cast, then from the inn
+function T.EstimateHearth(b, bindPos)
+    if not (b and bindPos) then return end
+    return HEARTH_CAST + T.Estimate(bindPos, b)
+end
+
+----------------------------------------------------------------------
+-- Full route for one trip: list of legs
+--   { kind = "walk"|"fly"|"boat"|"zeppelin"|"tram"|"airship"|"hearth",
+--     to = place (map,x,y,name), from = place, seconds }
+----------------------------------------------------------------------
+local function PortsAsNodes()
+    local nodes, byKey = {}, {}
+    for key, p in pairs(ns.PORTS) do
+        local pos = p.map and p.x and G.Pos(p)
+        if pos then
+            pos.name, pos.portKey, pos.approx = p.name, key, p.approx
+            nodes[#nodes + 1] = pos
+            byKey[key] = pos
+        end
+    end
+    return nodes, byKey
+end
+
+function T.Route(from, to, toName)
+    if not (from and to) then return end
+    local sp = Speed()
+    local nodes = { from, to }
+    from.name = from.name or "your position"
+    to.name = toName or to.name
+    local flights = KnownFlights()
+    for _, f in ipairs(flights) do f.isFlight = true; nodes[#nodes + 1] = f end
+    local ports, portByKey = PortsAsNodes()
+    for _, p in ipairs(ports) do nodes[#nodes + 1] = p end
+    local bind = T.Bind()
+    local bindPos = bind and T.HearthReady() and G.Pos(bind)
+    if bindPos then bindPos.name = bind.name; nodes[#nodes + 1] = bindPos end
+    -- passes between zones, and the cave mouth when the target is in a cave
+    local passPairs = {}
+    for _, p in ipairs(T.Passes()) do
+        if p.cont == from.cont or p.cont == to.cont then
+            nodes[#nodes + 1] = p
+            passPairs[PairKey(p.zA, p.zB)] = true
+            passPairs[p.zA], passPairs[p.zB] = true, true -- zones whose borders we know
+        end
+    end
+    local cave = T.CaveAt(to)
+    local here = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local caveEnt
+    if cave and here ~= cave then
+        caveEnt = T.CaveEntrance(cave, to)
+        if caveEnt then nodes[#nodes + 1] = caveEnt end
+    end
+    T.lastCave = cave and here ~= cave and not caveEnt and cave or nil
+    local function Zones(n)
+        if n.isPass then return n.zA, n.zB end
+        n._zone = n._zone or G.ZoneOf(n.map)
+        return n._zone
+    end
+    -- on foot: across a zone border with known passes, go through a pass;
+    -- into a cave with a known mouth, go through the mouth
+    local function WalkCost(a, b)
+        local c = G.Dist(a, b) / sp
+        if b == to and caveEnt and a ~= caveEnt then return c * 4 end
+        local a1, a2 = Zones(a)
+        local b1, b2 = Zones(b)
+        if not (a1 and b1) then return c end
+        if a1 == b1 or a1 == b2 or (a2 and (a2 == b1 or a2 == b2)) then return c end
+        if passPairs[a1] or passPairs[b1] then return c * 4 end -- over the border, not through a pass
+        return c
+    end
+
+    -- extra edges: transports and hearth
+    local special = {} -- [fromNode] = { {node, cost, kind}, ... }
+    local function Add(a, b, cost, kind)
+        special[a] = special[a] or {}
+        table.insert(special[a], { b, cost, kind })
+    end
+    local faction = ns.PlayerFaction()
+    for _, t in ipairs(ns.TRANSPORTS) do
+        local a, b = portByKey[t.a], portByKey[t.b]
+        if a and b and (not t.faction or t.faction == faction) then
+            Add(a, b, t.minutes * 60, t.kind)
+            if not t.oneway then Add(b, a, t.minutes * 60, t.kind) end
+        end
+    end
+    if bindPos then Add(from, bindPos, HEARTH_CAST, "hearth") end
+
+    local function Edges(a)
+        local out = {}
+        for _, b in ipairs(nodes) do
+            if b ~= a and b.cont == a.cont then
+                out[#out + 1] = { b, WalkCost(a, b), "walk" }
+                if a.isFlight and b.isFlight then
+                    out[#out + 1] = { b, G.Dist(a, b) * FLY_DETOUR / FLY + FLY_OVERHEAD, "fly" }
+                end
+            end
+        end
+        for _, e in ipairs(special[a] or {}) do out[#out + 1] = e end
+        return out
+    end
+
+    -- Dijkstra (few dozen nodes: the simple O(n^2) version is enough)
+    local dist, prev, how, done = { [from] = 0 }, {}, {}, {}
+    while true do
+        local u, best
+        for _, n in ipairs(nodes) do
+            if not done[n] and dist[n] and (not best or dist[n] < best) then u, best = n, dist[n] end
+        end
+        if not u or u == to then break end
+        done[u] = true
+        for _, e in ipairs(Edges(u)) do
+            local v, c = e[1], e[2]
+            local nd = best + c
+            if not dist[v] or nd < dist[v] - 0.01 then dist[v], prev[v], how[v] = nd, u, e[3] end
+        end
+    end
+    if not dist[to] then return nil end
+
+    local legs, n = {}, to
+    while prev[n] do
+        table.insert(legs, 1, { kind = how[n], from = prev[n], to = n, seconds = 0 })
+        n = prev[n]
+    end
+    -- merge walk legs, drop tiny walks
+    local merged = {}
+    for _, l in ipairs(legs) do
+        local last = merged[#merged]
+        if l.kind == "walk" and last and last.kind == "walk" and not last.to.isPass and not last.to.isCave then
+            last.to = l.to
+        elseif not (l.kind == "walk" and G.Dist(l.from, l.to) < (l.to.isPass and 60 or NEAR) and l.to ~= to) then
+            merged[#merged + 1] = l
+        end
+    end
+    -- which way through each pass: towards the zone the route goes on in
+    for i, l in ipairs(merged) do
+        if l.to.isPass then
+            local nxt = merged[i + 1] and merged[i + 1].to or to
+            local nz = Zones(nxt)
+            local fz = Zones(l.from)
+            local zA, zB = l.to.zA, l.to.zB
+            if nz == zA or nz == zB then l.into = nz
+            elseif fz == zA then l.into = zB
+            elseif fz == zB then l.into = zA
+            else l.into = zB end
+            l.out = (l.into == zA) and zB or zA
+        end
+    end
+    for _, l in ipairs(merged) do
+        if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
+        elseif l.kind == "fly" then l.seconds = G.Dist(l.from, l.to) * FLY_DETOUR / FLY + FLY_OVERHEAD
+        elseif l.kind == "hearth" then l.seconds = HEARTH_CAST
+        else l.seconds = 180 end
+    end
+    return merged, dist[to]
+end
+
+function T.Duration(sec)
+    if not sec or sec == math.huge then return "?" end
+    if sec < 60 then return "<1 min" end
+    return ("%d min"):format(math.floor(sec / 60 + 0.5))
+end
+
+local KIND_TEXT = {
+    boat = "Take the boat", zeppelin = "Take the zeppelin", tram = "Take the Deeprun Tram", airship = "Take the airship",
+}
+-- one line of text per leg
+function T.LegText(l)
+    if l.kind == "walk" and l.to.isFlight then
+        return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
+            l.to.name or "?", G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" and l.to.isPass then
+        local into, out = l.into, l.out
+        if not into then
+            local fromZone = G.ZoneOf(l.from.map)
+            into = (l.to.zA == fromZone) and l.to.zB or l.to.zA
+            out = (into == l.to.zA) and l.to.zB or l.to.zA
+        end
+        return ("Ride through the pass from %s to |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
+            G.ZoneName(out), G.ZoneName(into), G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" and l.to.isCave then
+        return ("Go to the cave entrance  |cff9d9d9d(%s %s)|r"):format(G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" and l.to.portKey then
+        return ("Go to %s  |cff9d9d9d(%s %s)|r"):format(l.to.name or "?", G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" then
+        local zone = G.ZoneName(l.to.map)
+        if l.to.approx then return ("Go to %s  |cff9d9d9d(%s)|r"):format(l.to.name or "?", zone) end
+        return ("Go to %s  |cff9d9d9d(%s %s)|r"):format(l.to.name or "?", zone, G.Coords(l.to))
+    elseif l.kind == "fly" then
+        return ("Fly to |cffffd100%s|r%s"):format(l.to.name or "?",
+            l.to.guess and "  |cff9d9d9d(if you have this flight path)|r" or "")
+    elseif l.kind == "hearth" then
+        return ("Use your Hearthstone (%s)"):format(l.to.name or "?")
+    else
+        return ("%s: %s → |cffffd100%s|r"):format(KIND_TEXT[l.kind] or "Travel", l.from.name or "?", l.to.name or "?")
+    end
+end
+
+-- /dp here: prints the current position (for fixing data)
+function T.PrintHere()
+    local map, x, y = G.Player()
+    if map then ns.Print("map = %d, x = %.1f, y = %.1f  (%s)", map, x, y, G.ZoneName(map)) end
+end

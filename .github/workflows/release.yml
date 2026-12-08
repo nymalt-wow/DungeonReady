@@ -1,0 +1,50 @@
+name: Release
+
+# Every push to main: if the version in DungeonPrep.toc has no release yet,
+# build DungeonPrep-<version>.zip and publish it as a new GitHub release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        run: |
+          VERSION=$(grep -m1 '^## Version:' DungeonPrep/DungeonPrep.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Release exists already?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.v.outputs.version }} is already released - nothing to do."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build zip
+        if: steps.check.outputs.exists == 'false'
+        run: zip -r "DungeonPrep-${{ steps.v.outputs.version }}.zip" DungeonPrep -x "*.DS_Store"
+
+      - name: Publish release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.v.outputs.version }}" \
+            "DungeonPrep-${{ steps.v.outputs.version }}.zip" \
+            --title "Dungeon Prep ${{ steps.v.outputs.version }}" \
+            --generate-notes

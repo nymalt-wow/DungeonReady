@@ -1,0 +1,843 @@
+local _, ns = ...
+local P = {}
+ns.Planner = P
+ns:RegisterModule(P)
+local G, Q, T = ns.Geo, ns.Quests, ns.Travel
+
+----------------------------------------------------------------------
+-- Planner
+--  1. where every step is done: a place in the world, or INSIDE the dungeon
+--  2. its phase: BEFORE the run, IN the dungeon, AFTER (turn-ins)
+--  3. what is locked by level (and everything that depends on it)
+--  4. the route: all BEFORE steps of the chosen dungeons, sorted as a
+--     trip (nearest next stop, travel time with your flight paths),
+--     then each dungeon, then the turn-ins.
+----------------------------------------------------------------------
+local INSIDE = "inside"
+local BEFORE, IN, AFTER = 0, 1, 2
+P.BEFORE, P.IN, P.AFTER = BEFORE, IN, AFTER
+
+local function Role(d, q)
+    local plan = ns.GUIDE_PLAN[d.key]
+    local r = plan and plan[q]
+    if type(r) == "number" then return "p", r end
+    return r
+end
+P.Role = Role
+
+local function Npc(key) return key and ns.NPCS[key] end
+
+-- quests that another quest of the dungeon needs first
+function P.IsPreQuest(d, q)
+    if not d._pre then
+        d._pre = {}
+        for _, st in ipairs(d.steps) do
+            for _, pre in ipairs(ns.Quests.Prereqs(st.quest or 0) or {}) do d._pre[pre] = true end
+        end
+    end
+    return d._pre[q] or Role(d, q) == "p"
+end
+
+local function Place(map, x, y, name)
+    return { map = map, x = x, y = y, name = name }
+end
+
+-- continent of the dungeon entrance (to tell outdoor camps from instance spawns)
+local function EntranceCont(d)
+    if d._econt == nil then d._econt = (d.entrance and G.World(d.entrance.map, d.entrance.x, d.entrance.y)) or false end
+    return d._econt
+end
+
+local function StepPlace(s)
+    local d = s.dungeon
+    if s.indoor then return INSIDE end -- Wowhead: done inside the instance
+    if s.map and s.x then return Place(s.map, s.x, s.y, s.text and s.text:match("^[^:(]+") or nil) end
+    local n = Npc(s.npcKey)
+    if n then
+        if n.map and n.x then return Place(n.map, n.x, n.y, n.name) end
+        local spot = not n.enemy and ns.Questie.NpcSpot(n.id)
+        if spot then return Place(spot.map, spot.x, spot.y, n.name) end
+        return INSIDE
+    end
+    local outdoorMobs = false
+    for _, k in ipairs(s.targets or {}) do
+        local t = Npc(k)
+        if t and t.map and t.x then return Place(t.map, t.x, t.y, t.name) end
+        if t and t.boss then return INSIDE end
+        -- where do these mobs live? (Questie)
+        local spot = t and ns.Questie.NpcSpot(t.id)
+        if spot then
+            local c = G.World(spot.map, spot.x, spot.y)
+            if c and c == EntranceCont(d) then return Place(spot.map, spot.x, spot.y, t.name) end
+        end
+        if t and not t.boss then outdoorMobs = true end
+    end
+    if not s.quest or s.quest == 0 then return end
+    -- a quest that another quest of this dungeon needs first is done out in
+    -- the world (pre-quest chain), as are ordinary mobs that are no bosses
+    if outdoorMobs or P.IsPreQuest(d, s.quest) then
+        local areas = ns.Questie.ObjectiveAreas(s.quest)
+        local a = areas and areas[1]
+        if a and G.World(a.map, a.x, a.y) == EntranceCont(d) then return Place(a.map, a.x, a.y, "quest area") end
+        return nil -- where the quest's other steps are
+    end
+    if s.type == "do" or s.type == "accept" then
+        -- Questie: where are the mobs / objects of this quest?
+        local areas = ns.Questie.ObjectiveAreas(s.quest)
+        local a = areas and areas[1]
+        if a then
+            local c = G.World(a.map, a.x, a.y)
+            if c and c == EntranceCont(d) then
+                local name = s.targets and s.targets[1] and Npc(s.targets[1]) and Npc(s.targets[1]).name
+                return Place(a.map, a.x, a.y, name or "quest area")
+            end
+            if c then return INSIDE end
+        end
+        if Role(d, s.quest) == "p" then return nil end -- pre-quest: where its other steps are
+        if s.type == "do" then return "guess" end -- probably inside (checked in Analyse)
+        return "item" -- quest started by an item: where the step before it is
+    end
+end
+
+----------------------------------------------------------------------
+-- Analysis of one dungeon: places, phases, dependencies (cached; the
+-- places may change once Questie is ready)
+----------------------------------------------------------------------
+local function Analyse(d)
+    if d._analysed then return end
+    d._analysed = true
+    local lastOfQuest, inside = {}, {}
+    local prevStep
+    for _, s in ipairs(d.steps) do
+      if not ns.StepVisible(s) then
+        -- the other faction's / class's step: never part of this character's plan
+        s.deps, s.inside, s.place, s.phase = {}, false, nil, BEFORE
+      else
+        local place = StepPlace(s)
+        local q = s.quest or 0
+        local last = lastOfQuest[q]
+        if place == "item" then
+            -- started by an item: right after the step written before it
+            if prevStep and prevStep.inside then place = INSIDE
+            else place = prevStep and prevStep.place or nil end
+        elseif place == "guess" then
+            -- an objective without a place: inside the dungeon, unless the
+            -- quest is a follow-up given after the run (then: in town)
+            if last and last.phase == AFTER and not last.inside then place = last.place
+            else place = INSIDE end
+        end
+        -- coordinates written in the text: "(54.1, 49.4)", same zone as the quest's last step
+        if place ~= INSIDE and s.text and not (s.map and s.x) then
+            local x, y = s.text:match("%((%d+%.?%d*), (%d+%.?%d*)%)")
+            local zone = (last and last.place and last.place.map) or (place and place.map)
+            if x and zone then place = Place(zone, tonumber(x), tonumber(y), place and place.name) end
+        end
+        if place == INSIDE then
+            s.inside, s.place = true, nil
+        else
+            s.inside = false
+            s.place = place or (lastOfQuest[q] and not lastOfQuest[q].inside and lastOfQuest[q].place) or nil
+        end
+        -- dependencies
+        s.deps = {}
+        if lastOfQuest[q] then table.insert(s.deps, lastOfQuest[q]) end
+        if s.type == "accept" then
+            for _, pre in ipairs(Q.Prereqs(q)) do
+                local turn = d._turnin and d._turnin[pre]
+                if turn then table.insert(s.deps, turn) end
+            end
+        end
+        -- phase
+        local phase = BEFORE
+        if s.inside then phase = IN
+        else
+            for _, dep in ipairs(s.deps) do
+                if dep.phase and dep.phase >= IN then phase = AFTER end
+            end
+            if inside[q] then phase = AFTER end
+        end
+        s.phase = phase
+        if s.inside then inside[q] = true end
+        lastOfQuest[q] = s
+        if s.type == "turnin" then d._turnin = d._turnin or {}; d._turnin[q] = s end
+        prevStep = s
+      end
+    end
+    -- a step with no known place: where the next step of its quest is
+    local nextPlace = {}
+    for i = #d.steps, 1, -1 do
+        local s = d.steps[i]
+        local q = s.quest or 0
+        if not s.inside then
+            if not s.place then s.place = nextPlace[q] end
+            if s.place then nextPlace[q] = s.place end
+        end
+    end
+    -- main quests: something to do inside
+    d.mainQuests = {}
+    for q in pairs(inside) do if q > 0 then d.mainQuests[q] = true end end
+end
+
+function P.ResetAnalysis()
+    for _, d in pairs(ns.dungeons) do d._analysed = nil; d._turnin = nil; d._econt = nil; d._pre = nil end
+end
+
+----------------------------------------------------------------------
+-- Which steps count for this character right now
+----------------------------------------------------------------------
+local function Optional(s)
+    local r = Role(s.dungeon, s.quest)
+    if r == "o" and (ns.db.includeOptional or ns.cdb.includeQuest[s.quest]) then return false end -- included by you
+    return r == "i" or r == "o" or s.optional or s.onlyIfStarted
+end
+
+local function Excluded(s)
+    return Role(s.dungeon, s.quest) == "x"
+end
+
+-- a quest whose pre-quest is done inside another dungeon: locked until you
+-- have run that one, unless it is planned in the same trip
+local function RunLock(q, d)
+    local other = ns.QUEST_NEEDS_RUN and ns.QUEST_NEEDS_RUN[q]
+    if not other or other == d.key or not ns.dungeons[other] or Q.State(q, d) ~= 0 then return end
+    for _, pre in ipairs(Q.Prereqs(q)) do
+        if not Q.IsCompleted(pre) then
+            if ns.cdb.selected[other] then return end
+            return { run = ns.dungeons[other] }
+        end
+    end
+end
+P.RunLock = RunLock
+
+-- locked quests: { [quest] = requiredLevel or { run = dungeon } }
+-- (with the quests that need them)
+local function LockedQuests(d, level)
+    local locked = {}
+    for _, s in ipairs(d.steps) do
+        if ns.StepVisible(s) and s.quest and s.quest > 0 and s.type == "accept" and not locked[s.quest] then
+            local req = Q.RequiredLevel(s.quest)
+            if req and req > level and Q.State(s.quest, d) == 0 then locked[s.quest] = req
+            else locked[s.quest] = RunLock(s.quest, d) end
+        end
+    end
+    -- everything that depends on a locked quest is locked too
+    local changed = true
+    while changed do
+        changed = false
+        for _, s in ipairs(d.steps) do
+            if not locked[s.quest] and ns.StepVisible(s) then
+                for _, dep in ipairs(s.deps or {}) do
+                    if dep.quest ~= s.quest and locked[dep.quest] and Q.State(s.quest, d) == 0 then
+                        locked[s.quest] = locked[dep.quest]
+                        changed = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return locked
+end
+
+-- A quest you skipped - or an optional one you are not doing - takes the
+-- quests that need it along, unless those are already in your log or done.
+local dropMemo = {}
+function P.ResetDropped() dropMemo = {} end
+local function NotDoing(q, d)
+    if ns.cdb.skipQuest[q] then return true end
+    local r = Role(d, q)
+    return (r == "o" or r == "i") and not (ns.db.includeOptional or ns.cdb.includeQuest[q]) and Q.State(q, d) == 0
+end
+local function Dropped(q, d, depth)
+    if not q or q == 0 then return false end
+    local m = dropMemo[q]
+    if m ~= nil then return m end
+    depth = depth or 0
+    if depth > 12 then return false end
+    dropMemo[q] = false -- (a loop in the data counts as not dropped)
+    local r = ns.cdb.skipQuest[q] and true or false
+    if not r and Q.State(q, d) == 0 then
+        for _, pre in ipairs(Q.Prereqs(q)) do
+            if not Q.IsCompleted(pre) and (NotDoing(pre, d) or Dropped(pre, d, depth + 1)) then r = true break end
+        end
+    end
+    dropMemo[q] = r
+    return r
+end
+P.Dropped = Dropped
+
+local function Active(s, locked)
+    if not ns.StepVisible(s) or Excluded(s) then return false end
+    if Dropped(s.quest, s.dungeon) then return false end
+    if locked[s.quest] then return false end
+    if Optional(s) and Q.State(s.quest, s.dungeon) == 0 and ns.cdb.manual[s.uid] == nil then return false end
+    return true
+end
+
+----------------------------------------------------------------------
+-- Picker summary of a dungeon
+--  status: "done" | "ready" | "almost" | "later" | "high"
+----------------------------------------------------------------------
+function P.Assess(d)
+    P.ResetDropped()
+    Analyse(d)
+    local level = UnitLevel("player") or 1
+    local locked = LockedQuests(d, level)
+    local quests, seen = {}, {}
+    for _, s in ipairs(d.steps) do
+        local q = s.quest
+        if q and q > 0 and not seen[q] and ns.StepVisible(s) and not Excluded(s) and not Optional(s) then
+            seen[q] = true
+            quests[#quests + 1] = q
+        end
+    end
+    local a = { main = 0, mainDone = 0, pre = 0, open = 0, locks = {}, steps = 0, tough = {} }
+    -- very hard quests (left out unless you include them)
+    local toughSeen = {}
+    for _, s in ipairs(d.steps) do
+        local q = s.quest
+        local note = q and ns.QUEST_NOTES and ns.QUEST_NOTES[q]
+        if note and note.tough and not toughSeen[q] and s.type == "accept" and ns.StepVisible(s)
+            and not Excluded(s) and Q.State(q, d) < 3 then
+            toughSeen[q] = true
+            a.tough[#a.tough + 1] = { quest = q, title = ns.QuestTitle(q, d), included = not Optional(s) }
+        end
+    end
+    for _, q in ipairs(quests) do
+        local isMain = d.mainQuests[q]
+        local st = Q.State(q, d)
+        if isMain then
+            a.main = a.main + 1
+            if st == 3 then a.mainDone = a.mainDone + 1 end
+        else
+            a.pre = a.pre + 1
+        end
+        if locked[q] and isMain then
+            local l = locked[q]
+            a.locks[#a.locks + 1] = { quest = q, title = ns.QuestTitle(q, d),
+                level = type(l) == "number" and l or nil, run = type(l) == "table" and l.run or nil }
+        end
+    end
+    table.sort(a.locks, function(x, y) return (x.level or 999) < (y.level or 999) end)
+    for _, s in ipairs(d.steps) do
+        if Active(s, locked) and not Q.StepDone(s) then a.steps = a.steps + 1 end
+    end
+    a.available = a.main - a.mainDone - #a.locks
+
+    local minL, maxL = d.minLevel or 1, d.maxLevel or 60
+    if a.main > 0 and a.mainDone == a.main then a.status = "done"
+    elseif level > maxL + 2 then a.status = "high"
+    elseif level < minL - (ns.db.levelsAbove or 3) or (a.available <= 0 and #a.locks > 0) then a.status = "later"
+    elseif #a.locks > 0 or level < minL then a.status = "almost"
+    else a.status = "ready" end
+    a.locked = locked
+    return a
+end
+
+----------------------------------------------------------------------
+-- Instance detection
+----------------------------------------------------------------------
+local function Norm(s) return s and s:lower():gsub("^the ", ""):gsub("[%p%s]", "") end
+function P.CurrentInstance()
+    local inInst, kind = IsInInstance()
+    if not inInst or (kind ~= "party" and kind ~= "raid") then return end
+    local name = GetInstanceInfo()
+    local n = Norm(name)
+    for _, d in pairs(ns.dungeons) do
+        local dn = Norm(d.name)
+        if dn == n or (n and dn and (n:find(dn, 1, true) or dn:find(n, 1, true))) then return d end
+    end
+end
+
+----------------------------------------------------------------------
+-- Route
+----------------------------------------------------------------------
+P.route = {}
+
+function P.Selected()
+    local list = {}
+    for _, key in ipairs(ns.dungeonOrder) do
+        if ns.cdb.selected[key] then list[#list + 1] = ns.dungeons[key] end
+    end
+    table.sort(list, function(a, b) return (a.minLevel or 0) < (b.minLevel or 0) end)
+    return list
+end
+
+-- One trip over every open step of the chosen dungeons:
+--  * a step waits for the steps it depends on;
+--  * "enter dungeon" waits for every outside step that comes before the
+--    dungeon part of its quests (all pick-ups and pre-quests);
+--  * entering a dungeon does all its inside steps that are ready at once;
+--  * otherwise the next stop is the closest one (travel time estimate
+--    with your flight paths).
+local function BuildRoute(dungeons, level)
+    P.ResetDropped()
+    local warnings, canon, nodes = {}, {}, {}
+    local enters = {}
+    for _, d in ipairs(dungeons) do
+        Analyse(d)
+        local locked = LockedQuests(d, level)
+        local warned = {}
+        for _, s in ipairs(d.steps) do
+            if ns.StepVisible(s) and locked[s.quest] and not warned[s.quest] and s.type == "accept"
+                and not Excluded(s) and not Optional(s) and not Dropped(s.quest, d) then
+                warned[s.quest] = true
+                local l = locked[s.quest]
+                warnings[#warnings + 1] = { dungeon = d, quest = s.quest,
+                    level = type(l) == "number" and l or nil, run = type(l) == "table" and l.run or nil }
+            end
+        end
+        local nth = {}
+        for _, s in ipairs(d.steps) do
+            if Active(s, locked) then
+                -- the same quest step in two chosen dungeons: keep the first
+                -- (a quest can have several objectives: count them)
+                local base = s.type .. ":" .. (s.quest or 0) .. ":"
+                nth[base] = (nth[base] or 0) + 1
+                local key = base .. (s.quest == 0 and s.uid or "") .. (nth[base] > 1 and nth[base] or "")
+                if canon[key] then
+                    canon[s] = canon[key]
+                else
+                    canon[key], canon[s] = s, s
+                    if not Q.StepDone(s) then nodes[#nodes + 1] = s end
+                end
+            end
+        end
+    end
+    local inSet = {}
+    for _, s in ipairs(nodes) do inSet[s] = true end
+    -- pre-quests done in another chosen dungeon: wait for their turn-in there
+    for _, s in ipairs(nodes) do
+        if s.type == "accept" and ns.QUEST_NEEDS_RUN and ns.QUEST_NEEDS_RUN[s.quest] then
+            for _, pre in ipairs(Q.Prereqs(s.quest)) do
+                local t = canon["turnin:" .. pre .. ":"]
+                if t and t ~= s then table.insert(s.deps, t) end
+            end
+        end
+    end
+
+    -- enter nodes and their requirements
+    for _, d in ipairs(dungeons) do
+        local firstInside = {}
+        for _, s in ipairs(d.steps) do
+            if s.inside and inSet[s] and not firstInside[s.quest] then firstInside[s.quest] = s end
+        end
+        if next(firstInside) then
+            local en = { type = "enter", dungeon = d, uid = d.key .. ":enter", deps = {}, run = 1,
+                place = d.entrance and Place(d.entrance.map, d.entrance.x, d.entrance.y, d.name .. " entrance") }
+            for _, s in ipairs(d.steps) do
+                local fi = firstInside[s.quest]
+                if fi and not s.inside and s.phase == BEFORE and s.index < fi.index and inSet[canon[s]] then
+                    table.insert(en.deps, canon[s])
+                end
+            end
+            enters[d] = en
+            nodes[#nodes + 1] = en
+            inSet[en] = true
+        end
+    end
+
+    local flights = T.KnownFlights()
+    for _, n in ipairs(nodes) do
+        n._pos = n.place and G.Pos(n.place) or nil
+        T.AttachNearestFlight(n._pos, flights)
+    end
+    -- errands right by the entrance (a camp, a cave next to the portal) come
+    -- last: do the rest of the trip first, then those, then go in - so you
+    -- do not have to come back to the hard part twice
+    local NEAR = 350 -- yards from the entrance
+    local function DependsOn(a, b, seen)
+        -- does node a (directly or through others) wait for node b?
+        seen = seen or {}
+        if seen[a] then return false end
+        seen[a] = true
+        for _, dep in ipairs(a.deps or {}) do
+            local c = canon[dep] or dep
+            if c == b or (inSet[c] and DependsOn(c, b, seen)) then return true end
+        end
+        return false
+    end
+    for _, n in ipairs(nodes) do n._extra = {}; n._near = nil end
+    for d, en in pairs(enters) do
+        local ep = en._pos
+        if ep then
+            local near, far = {}, {}
+            for _, n in ipairs(nodes) do
+                if n.dungeon == d and n.type ~= "enter" and not n.inside and n.phase == BEFORE and n._pos then
+                    if G.Dist(n._pos, ep) <= NEAR then near[#near + 1] = n; n._near = d else far[#far + 1] = n end
+                end
+            end
+            -- the errands out in the world that do not wait for anything by
+            -- the entrance: those first
+            local free = {}
+            for _, f in ipairs(far) do
+                local waits = false
+                for _, n in ipairs(near) do
+                    if DependsOn(f, n) then waits = true break end
+                end
+                if not waits then free[#free + 1] = f end
+            end
+            for _, n in ipairs(near) do
+                for _, f in ipairs(free) do table.insert(n._extra, f) end
+            end
+        end
+    end
+
+    local here = G.Pos and G.PlayerPos() or nil
+    T.AttachNearestFlight(here, flights)
+    T.PrepareEstimates(flights)
+
+    local scheduled, route = {}, {}
+    local function Ready(n)
+        for _, dep in ipairs(n.deps) do
+            local c = canon[dep] or dep
+            if inSet[c] and not scheduled[c] and c ~= n then return false end
+        end
+        for _, c in ipairs(n._extra or {}) do
+            if inSet[c] and not scheduled[c] and c ~= n then return false end
+        end
+        if n.inside then
+            local en = enters[n.dungeon]
+            if en and not scheduled[en] then return false end
+        end
+        return true
+    end
+    local function Push(n) scheduled[n] = true; route[#route + 1] = n end
+
+    local cur, inDungeon = here, P.CurrentInstance()
+    if inDungeon and enters[inDungeon] then Push(enters[inDungeon]) end
+    local total = #nodes
+    local count = inDungeon and enters[inDungeon] and 1 or 0
+    while count < total do
+        -- inside the dungeon: everything ready in there first
+        local progressed = false
+        if inDungeon then
+            for _, n in ipairs(nodes) do
+                if not scheduled[n] and n.inside and n.dungeon == inDungeon and Ready(n) then
+                    Push(n); count = count + 1; progressed = true
+                end
+            end
+        end
+        if not progressed then
+            local best, bestCost
+            -- by the entrance: finish everything there before leaving again
+            local stay = route[#route] and route[#route]._near
+            if stay then
+                local any = false
+                for _, n in ipairs(nodes) do
+                    if not scheduled[n] and n._near == stay and Ready(n) then any = true break end
+                end
+                if not any then stay = nil end
+            end
+            for _, n in ipairs(nodes) do
+                if not scheduled[n] and not n.inside and Ready(n) and (not stay or n._near == stay or (n.type == "enter" and n.dungeon == stay)) then
+                    local cost = n._pos and T.Estimate(cur, n._pos) or 0
+                    if n.type == "enter" then cost = cost + 30 end -- finish nearby errands first
+                    cost = cost + (n.index or 0) * 0.001
+                    if not bestCost or cost < bestCost then best, bestCost = n, cost end
+                end
+            end
+            if not best then
+                -- an inside step that became ready later: a second run
+                local again
+                for _, n in ipairs(nodes) do
+                    if not scheduled[n] and n.inside and Ready(n) and n.dungeon ~= inDungeon then
+                        local d = n.dungeon
+                        local en = enters[d]
+                        again = { type = "enter", dungeon = d, uid = d.key .. ":enter2", deps = {}, run = 2,
+                            place = en and en.place }
+                        route[#route + 1] = again
+                        inDungeon = d
+                        break
+                    end
+                end
+                if not again then
+                    -- dependency loop: take the rest in data order
+                    for _, n in ipairs(nodes) do if not scheduled[n] then best = n break end end
+                end
+            end
+            if best then
+                Push(best); count = count + 1
+                if best.type == "enter" then inDungeon = best.dungeon
+                elseif not best.inside then inDungeon = nil end
+                if best._pos then cur = best._pos end
+            end
+        end
+    end
+    table.sort(warnings, function(a, b) return (a.level or 999) < (b.level or 999) end)
+    route = P.Improve(route, here, canon, inSet, flights)
+    return route, warnings
+end
+
+----------------------------------------------------------------------
+-- Improve the trip after the "nearest next stop" pass (or-opt):
+-- move a stop, or a run of 2-3 stops, to another place in the trip when
+-- the total travel time goes down and nothing comes before what it
+-- needs. A whole dungeon run (enter + everything inside) moves as one
+-- block. The hearthstone may be used once, where it saves the most.
+----------------------------------------------------------------------
+local MAX_EVALS = 8000
+
+function P.Improve(route, here, canon, inSet, flights)
+    -- units: single outdoor steps, or a dungeon run
+    local units, unitOf = {}, {}
+    local i = 1
+    while i <= #route do
+        local n = route[i]
+        local u = { nodes = { n }, pos = n._pos }
+        if n.type == "enter" then
+            local j = i + 1
+            while route[j] and route[j].inside and route[j].dungeon == n.dungeon do
+                table.insert(u.nodes, route[j]); j = j + 1
+            end
+            u.run = true
+            u.pos = n._pos or (n.place and G.Pos(n.place))
+            i = j
+        else
+            i = i + 1
+        end
+        units[#units + 1] = u
+        for _, m in ipairs(u.nodes) do unitOf[m] = u end
+    end
+    P.lastSaving = 0
+    if #units < 3 then return route end
+    for _, u in ipairs(units) do
+        u.deps = {}
+        for _, m in ipairs(u.nodes) do
+            for _, d in ipairs(m.deps or {}) do
+                local du = unitOf[canon[d] or d]
+                if du and du ~= u then u.deps[du] = true end
+            end
+            for _, d in ipairs(m._extra or {}) do
+                local du = unitOf[d]
+                if du and du ~= u then u.deps[du] = true end
+            end
+        end
+    end
+    -- already inside a dungeon: that run stays first
+    local fixed = (route[1] and route[1].type == "enter" and P.CurrentInstance() == route[1].dungeon) and 1 or 0
+
+    local bind = T.Bind()
+    local bindPos = bind and T.HearthReady() and G.Pos(bind)
+    if bindPos then T.AttachNearestFlight(bindPos, flights) end
+
+    -- travel times between all stops, computed once (the search only looks them up)
+    local START = {}
+    local cache = {}
+    local function Est(from, u)
+        local row = cache[from]
+        if not row then row = {}; cache[from] = row end
+        local c = row[u]
+        if not c then
+            local a = from == START and here or from.pos
+            c = T.Estimate(a, u.pos)
+            row[u] = c
+        end
+        return c
+    end
+    local hearthCost = {}
+    for _, u in ipairs(units) do
+        hearthCost[u] = (bindPos and u.pos) and T.EstimateHearth(u.pos, bindPos) or nil
+    end
+    local function Cost(seq)
+        local cur, total, hearth = START, 0, bindPos ~= nil
+        for _, u in ipairs(seq) do
+            if u.pos then
+                local c = Est(cur, u)
+                if hearth and hearthCost[u] and hearthCost[u] < c - 60 then c = hearthCost[u]; hearth = false end
+                total = total + c
+                cur = u
+            end
+        end
+        return total
+    end
+    local function Valid(seq)
+        local at = {}
+        for k, u in ipairs(seq) do at[u] = k end
+        for k, u in ipairs(seq) do
+            for d in pairs(u.deps) do
+                if at[d] and at[d] > k then return false end
+            end
+        end
+        return true
+    end
+
+    local best = Cost(units)
+    local start = best
+    local cand = {}
+    local evals, improved = 0, true
+    while improved and evals < MAX_EVALS do
+        improved = false
+        for len = 1, 3 do
+            for a = fixed + 1, #units - len + 1 do
+                for b = fixed, #units - len do
+                    if b ~= a - 1 and (b < a or b >= a + len) then
+                        evals = evals + 1
+                        -- units[a..a+len-1] moved after position b (filled in place, no new tables)
+                        local n = 0
+                        local function Put(u) n = n + 1; cand[n] = u end
+                        if b < a then
+                            for k = 1, b do Put(units[k]) end
+                            for k = a, a + len - 1 do Put(units[k]) end
+                            for k = b + 1, #units do if k < a or k >= a + len then Put(units[k]) end end
+                        else
+                            for k = 1, b do if k < a or k >= a + len then Put(units[k]) end end
+                            for k = a, a + len - 1 do Put(units[k]) end
+                            for k = b + 1, #units do Put(units[k]) end
+                        end
+                        local c = Cost(cand)
+                        if c < best - 5 and Valid(cand) then
+                            local copy = {}
+                            for k = 1, #units do copy[k] = cand[k] end
+                            units, best, improved = copy, c, true
+                            break
+                        end
+                    end
+                end
+                if improved or evals >= MAX_EVALS then break end
+            end
+            if improved or evals >= MAX_EVALS then break end
+        end
+    end
+    P.lastSaving = start - best
+    local out = {}
+    for _, u in ipairs(units) do for _, m in ipairs(u.nodes) do out[#out + 1] = m end end
+    return out
+end
+
+function P:Replan()
+    local level = UnitLevel("player") or 1
+    P.route, P.warnings = BuildRoute(P.Selected(), level)
+    P.planLevel = level
+    P.plannedAt = GetTime()
+    ns.RequestUpdate(0)
+end
+
+----------------------------------------------------------------------
+-- Plan again by itself when you leave the plan:
+--  * a step later in the trip got done before the current one
+--  * you are far from the current stop after changing zone
+----------------------------------------------------------------------
+local lastAuto = 0
+local function AutoReplan(why)
+    local now = GetTime()
+    if now - lastAuto < 15 or now - (P.plannedAt or 0) < 5 then return end
+    lastAuto = now
+    P:Replan()
+    if ns.Guide and ns.Guide.dirtyLegs ~= nil then ns.Guide.dirtyLegs = true end
+end
+
+function P:Refresh()
+    local cur, idx = P.Current()
+    if not cur then return end
+    for i = idx + 1, #P.route do
+        local e = P.route[i]
+        if e.type ~= "enter" and P.EntryDone(e) then
+            AutoReplan("out of order")
+            return
+        end
+    end
+end
+
+local function CheckFar()
+    local cur = P.Current()
+    local target = cur and cur.place and G.Pos(cur.place)
+    local me = G.PlayerPos()
+    if target and me and T.Estimate(me, target) > 600 then AutoReplan("far") end
+end
+
+----------------------------------------------------------------------
+-- Safety net: the quests of a dungeon you should carry when you go in.
+-- A quest counts when it has something to do inside and is part of your
+-- plan (not locked by level, skipped, or an optional quest not started).
+-- Returns { {quest=, have=true|false, npc=, zone=} ... }
+----------------------------------------------------------------------
+function P.Checklist(d)
+    local out, seen = {}, {}
+    local level = UnitLevel("player") or 1
+    local locked = LockedQuests(d, level)
+    for _, s in ipairs(d.steps) do
+        local q = s.quest
+        if s.inside and q and q > 0 and not seen[q] and Active(s, locked) then
+            seen[q] = true
+            local st = Q.State(q, d)
+            if st < 3 then
+                local acc
+                for _, a in ipairs(d.steps) do
+                    if a.quest == q and a.type == "accept" then acc = a break end
+                end
+                local npc = acc and acc.npcKey and ns.NPCS[acc.npcKey]
+                out[#out + 1] = { quest = q, have = st >= 1, insideStart = acc and acc.inside,
+                    npc = npc and npc.name, zone = acc and acc.place and G.ZoneName(acc.place.map) }
+            end
+        end
+    end
+    return out
+end
+
+-- entering an instance of the plan: warn about quests left behind
+local warnedFor
+local function CheckEntering()
+    if not ns.db.warnEnter then return end
+    local d = P.CurrentInstance()
+    if not d then warnedFor = nil return end
+    if warnedFor == d or not ns.cdb.selected[d.key] then return end
+    warnedFor = d
+    local missing = {}
+    for _, c in ipairs(P.Checklist(d)) do
+        if not c.have and not c.insideStart then missing[#missing + 1] = c end
+    end
+    if #missing == 0 then
+        ns.Print("|cff73d973all quests for %s are in your log.|r Good luck!", d.name)
+        return
+    end
+    PlaySound(SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959, "Master")
+    ns.Print("|cffff6060you entered %s without %d quest(s):|r", d.name, #missing)
+    for _, c in ipairs(missing) do
+        ns.Print("  - %s  |cff9d9d9d(%s%s)|r", ns.QuestTitle(c.quest, d), c.npc or "?", c.zone and (", " .. c.zone) or "")
+    end
+end
+P.CheckEntering = CheckEntering
+
+-- done state of a route entry
+function P.EntryDone(e)
+    if e.type == "enter" then
+        if ns.cdb.manual[e.uid] ~= nil then return ns.cdb.manual[e.uid] end
+        local cur = P.CurrentInstance()
+        if cur == e.dungeon then return true end
+        return false
+    end
+    return Q.StepDone(e)
+end
+
+function P.Current()
+    for i, e in ipairs(P.route) do
+        if not P.EntryDone(e) then return e, i end
+    end
+end
+
+function P.Progress()
+    local done = 0
+    for _, e in ipairs(P.route) do if P.EntryDone(e) then done = done + 1 end end
+    return done, #P.route
+end
+
+function P:Init()
+    ns:On("PLAYER_LEVEL_UP", function() C_Timer.After(1, function() P:Replan() end) end)
+    ns:On("ZONE_CHANGED_NEW_AREA", function() C_Timer.After(2, CheckFar) end)
+    ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(3, CheckEntering) end)
+    -- Questie builds its database some seconds after login: places get
+    -- better then, so analyse again once it is ready
+    local tries = 0
+    local function WaitQuestie()
+        tries = tries + 1
+        if ns.Questie.Ready() then
+            P.ResetAnalysis()
+            P:Replan()
+        elseif tries < 12 and QuestieLoader then
+            C_Timer.After(5, WaitQuestie)
+        end
+    end
+    C_Timer.After(5, WaitQuestie)
+    C_Timer.After(2, function() P:Replan() end)
+end

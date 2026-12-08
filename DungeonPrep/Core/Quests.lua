@@ -1,0 +1,227 @@
+local _, ns = ...
+local Q = {}
+ns.Quests = Q
+ns:RegisterModule(Q)
+
+----------------------------------------------------------------------
+-- Quest state from the game.
+-- Forever runs on the modern client: C_QuestLog first, the old global
+-- quest log functions only as a fallback. A quest of the data may use
+-- another ID in game (class or faction variants): then it is matched by
+-- title and the real ID is remembered (questAlias).
+----------------------------------------------------------------------
+local Try = ns.Try
+
+local function Norm(s)
+    if type(s) ~= "string" then return end
+    s = s:lower():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[%p%s]", "")
+    return s ~= "" and s or nil
+end
+
+local log, logByID, logByTitle -- rebuilt on quest log changes
+local function ScanLog()
+    if log then return end
+    log, logByID, logByTitle = {}, {}, {}
+    local function Add(index, id, title, complete)
+        local e = { index = index, id = id, title = title, complete = complete }
+        log[#log + 1] = e
+        logByID[id] = e
+        local n = Norm(title)
+        if n then logByTitle[n] = logByTitle[n] or e end
+    end
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        for i = 1, Try(C_QuestLog.GetNumQuestLogEntries) or 0 do
+            local info = Try(C_QuestLog.GetInfo, i)
+            if info and not info.isHeader and info.questID and info.questID > 0 then
+                Add(i, info.questID, info.title, Try(C_QuestLog.IsComplete, info.questID))
+            end
+        end
+    end
+    if #log == 0 and GetNumQuestLogEntries and GetQuestLogTitle then
+        for i = 1, (GetNumQuestLogEntries()) or 0 do
+            local title, _, _, isHeader, _, isComplete, _, id = GetQuestLogTitle(i)
+            if title and not isHeader and id and id > 0 then
+                Add(i, id, title, isComplete == 1 or isComplete == true)
+            end
+        end
+    end
+end
+
+local completedCache = {}
+local function Invalidate() log = nil; wipe(completedCache) end
+function Q:Init()
+    for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "UNIT_QUEST_LOG_CHANGED" }) do
+        ns:On(e, function() Invalidate(); ns.RequestUpdate(0.4) end)
+    end
+    ns:On("PLAYER_LEVEL_UP", function() ns.RequestUpdate(0.5) end)
+end
+
+local function Flagged(q)
+    if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        return Try(C_QuestLog.IsQuestFlaggedCompleted, q)
+    end
+    return Try(IsQuestFlaggedCompleted, q)
+end
+
+-- log entry for quest q (by ID, then by alias, then by title)
+local function Entry(q, d)
+    ScanLog()
+    if logByID[q] then return logByID[q] end
+    local n = Norm(ns.QuestTitle(q, d))
+    local alias = ns.cdb.questAlias[q]
+    if alias and logByID[alias] then
+        -- only while the titles still match
+        if Norm(logByID[alias].title or "") == n then return logByID[alias] end
+        ns.cdb.questAlias[q] = nil
+    end
+    local e = n and logByTitle[n]
+    if e and not Q.IsGuideQuest(e.id) then
+        ns.cdb.questAlias[q] = e.id
+        return e
+    end
+end
+
+local guideQuests
+function Q.IsGuideQuest(id)
+    if not guideQuests then
+        guideQuests = {}
+        for _, d in pairs(ns.dungeons) do
+            for _, s in ipairs(d.steps) do
+                if s.quest and s.quest > 0 then guideQuests[s.quest] = true end
+            end
+        end
+    end
+    return guideQuests[id]
+end
+
+-- quests that need q first (from the prerequisite data): if one of them is
+-- turned in or in the log, q must have been done, even if the game does not
+-- flag it (breadcrumbs, quests done before a data change)
+local followers
+local function Followers()
+    if followers then return followers end
+    followers = {}
+    for q, pres in pairs(ns.QUEST_PREREQS or {}) do
+        for _, pre in ipairs(pres) do
+            followers[pre] = followers[pre] or {}
+            followers[pre][q] = true
+        end
+    end
+    return followers
+end
+
+function Q.IsCompleted(q, depth)
+    local c = completedCache[q]
+    if c ~= nil then return c end
+    c = Flagged(q) or false
+    if not c then
+        local alias = ns.cdb.questAlias[q]
+        c = alias and Flagged(alias) or false
+    end
+    if not c then
+        -- another way into the chain was taken, or a quest that rules this one out
+        ScanLog()
+        for _, alt in ipairs(ns.QUEST_ALTS and ns.QUEST_ALTS[q] or {}) do
+            if Flagged(alt) or logByID[alt] then c = true break end
+        end
+    end
+    if not c and (depth or 0) < 8 then
+        ScanLog()
+        for f in pairs(Followers()[q] or {}) do
+            if logByID[f] or Q.IsCompleted(f, (depth or 0) + 1) then c = true break end
+        end
+    end
+    if c or not depth then completedCache[q] = c end
+    return c
+end
+
+-- 0 = not taken, 1 = in log, 2 = in log and objectives done, 3 = turned in
+function Q.State(q, d)
+    if not q or q == 0 then return 0 end
+    if Q.IsCompleted(q) then return 3 end
+    local e = Entry(q, d)
+    if e then return e.complete and 2 or 1 end
+    return 0
+end
+
+function Q.Objectives(q)
+    local e = Entry(q)
+    if not e then return end
+    local out = {}
+    if C_QuestLog and C_QuestLog.GetQuestObjectives then
+        for _, o in ipairs(Try(C_QuestLog.GetQuestObjectives, e.id) or {}) do
+            if o.text then out[#out + 1] = { text = o.text, done = o.finished } end
+        end
+    elseif GetNumQuestLeaderBoards then
+        for j = 1, GetNumQuestLeaderBoards(e.index) or 0 do
+            local text, _, finished = GetQuestLogLeaderBoard(j, e.index)
+            if text then out[#out + 1] = { text = text, done = finished } end
+        end
+    end
+    return out
+end
+
+----------------------------------------------------------------------
+-- Levels: { questLevel, requiredLevel }
+----------------------------------------------------------------------
+function Q.RequiredLevel(q)
+    local t = ns.QUEST_LEVELS[q]
+    if t and t[2] then return t[2] end
+    return ns.Questie and ns.Questie.RequiredLevel(q)
+end
+
+function Q.QuestLevel(q)
+    local t = ns.QUEST_LEVELS[q]
+    if t and t[1] then return t[1] end
+    return ns.Questie and ns.Questie.QuestLevel(q)
+end
+
+-- Prerequisite quests (data first, Questie as fallback)
+function Q.Prereqs(q)
+    local t = ns.QUEST_PREREQS[q]
+    if t then return t end
+    return ns.Questie and ns.Questie.Prereqs(q) or {}
+end
+
+-- Step done automatically?
+--  accept: quest in log or turned in; do: objectives done or turned in;
+--  talk/turnin: turned in
+-- the quest-log line that belongs to a "do" step: (text, finished)
+function Q.ObjectiveFor(s)
+    local objs = s and s.quest and Q.Objectives(s.quest)
+    if not objs or #objs == 0 then return end
+    local t = (s.text or ""):match("^(.-)%s+%-%s") or s.text or ""
+    t = t:gsub("^Pick up ", ""):gsub("^Kill ", ""):gsub("^Talk to ", ""):gsub("^Use ", "")
+        :gsub("^%d+ x ", ""):gsub("^%d+ ", "")
+    local want = t:lower():gsub("s$", "")
+    if want ~= "" then
+        for _, o in ipairs(objs) do
+            if o.text and o.text:lower():find(want, 1, true) then return o.text, o.done end
+        end
+    end
+    if #objs == 1 then return objs[1].text, objs[1].done end
+end
+
+function Q.StepDone(s)
+    local m = ns.cdb.manual[s.uid]
+    if m ~= nil then return m end
+    if ns.cdb.skipQuest[s.quest] then return true end
+    if s.doneBy then
+        for _, q in ipairs(s.doneBy) do
+            if Q.State(q) >= (s.type == "accept" and 1 or 3) then return true end
+        end
+    end
+    local st = Q.State(s.quest, s.dungeon)
+    if st == 3 then return true end
+    if s.type == "accept" then return st >= 1 end
+    if s.type == "do" then
+        if st == 2 then return true end
+        -- this objective is done, even if others of the quest are not
+        if st == 1 then
+            local _, done = Q.ObjectiveFor(s)
+            if done then return true end
+        end
+        return false
+    end
+    return false
+end

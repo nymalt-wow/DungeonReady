@@ -1,0 +1,29 @@
+## Interface: 11508, 11509, 11601, 16001
+## Title: |cffe8b04aDungeon|r Prep
+## Notes: Collect every quest and pre-quest before you enter a dungeon - with level checks and a travel guide (flights, boats, hearthstone).
+## Author: Nymalt Produksjon
+## X-Website: https://nymalt.no
+## Version: 0.9.7
+## IconTexture: Interface\AddOns\DungeonPrep\Media\logo
+## SavedVariables: DungeonPrepDB
+## SavedVariablesPerCharacter: DungeonPrepCharDB
+## OptionalDeps: Questie, TomTom
+
+Core\Core.lua
+Data\Generated.lua
+Data\Travel.lua
+Data\Overrides.lua
+Core\Geo.lua
+Core\Quests.lua
+Core\Questie.lua
+Core\Travel.lua
+Core\Planner.lua
+UI\Theme.lua
+UI\Picker.lua
+UI\Guide.lua
+UI\Waypoint.lua
+UI\Arrow.lua
+UI\TaxiHint.lua
+UI\Marker.lua
+UI\Minimap.lua
+UI\Options.lua

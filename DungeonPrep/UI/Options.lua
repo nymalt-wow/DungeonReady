@@ -1,0 +1,303 @@
+local _, ns = ...
+local O = {}
+ns.Options = O
+ns:RegisterModule(O)
+
+----------------------------------------------------------------------
+-- Settings page: Options > AddOns > Dungeon Prep (also /dp options).
+-- Account-wide, except "Forget my ticks", which is this character only.
+----------------------------------------------------------------------
+local panel, content, category
+local controls = {}
+local W = 560
+
+local MARKERS = { "Star", "Circle", "Diamond", "Triangle", "Moon", "Square", "Cross", "Skull" }
+local function MarkerLabel(i)
+    return ("|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_%d:14|t %s"):format(i, MARKERS[i] or "?")
+end
+local function Percent(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end
+
+local ARROW_MODES = {
+    { "dp", "Dungeon Prep arrow" },
+    { "tomtom", "TomTom arrow" },
+    { "none", "No arrow" },
+}
+local DUNGEON_MODES = {
+    { "open", "Keep it open" },
+    { "fold", "Fold it up" },
+    { "hide", "Hide it" },
+}
+
+-- what each change needs done
+local PLANNING = { includeOptional = true, useHearth = true, levelsAbove = true }
+local function Apply(key)
+    if ns.MinimapButton and ns.MinimapButton.ApplySettings then ns.MinimapButton.ApplySettings() end
+    if ns.Arrow and ns.Arrow.ApplySettings then ns.Arrow.ApplySettings() end
+    if ns.Guide and ns.Guide.ApplySettings then ns.Guide:ApplySettings() end
+    if key == "markNpc" and ns.Marker and ns.Marker.Rescan then ns.Marker.Rescan() end
+    if key == "dungeonMode" and ns.Guide then ns.Guide:Refresh() end
+    if PLANNING[key] and ns.Planner then
+        ns.Planner.ResetAnalysis()
+        ns.Planner:Replan()
+        ns.RequestUpdate(0)
+    end
+end
+
+----------------------------------------------------------------------
+-- small widgets
+----------------------------------------------------------------------
+local y = 0
+local function Gap(n) y = y + (n or 8) end
+
+local function Heading(text)
+    Gap(10)
+    local t = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    t:SetPoint("TOPLEFT", 0, -y)
+    t:SetText(text)
+    y = y + 24
+    local line = content:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 0.82, 0, 0.25)
+    line:SetSize(W - 20, 1)
+    line:SetPoint("TOPLEFT", 0, -(y - 4))
+    Gap(4)
+end
+
+local function Note(text, size)
+    local t = content:CreateFontString(nil, "ARTWORK", size or "GameFontHighlightSmall")
+    t:SetPoint("TOPLEFT", 16, -y)
+    t:SetWidth(W - 40)
+    t:SetJustifyH("LEFT")
+    t:SetText(text)
+    y = y + t:GetStringHeight() + 6
+    return t
+end
+
+local function Check(key, label, sub)
+    local cb = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate")
+    cb:SetSize(24, 24)
+    cb:SetPoint("TOPLEFT", 10, -y)
+    local t = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    t:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    t:SetText(label)
+    cb:SetScript("OnClick", function(self)
+        ns.db[key] = self:GetChecked() and true or false
+        Apply(key)
+    end)
+    controls[#controls + 1] = function() cb:SetChecked(ns.db[key] and true or false) end
+    y = y + 26
+    if sub then
+        local s = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        s:SetPoint("TOPLEFT", 42, -(y - 4))
+        s:SetWidth(W - 80)
+        s:SetJustifyH("LEFT")
+        s:SetText(sub)
+        y = y + s:GetStringHeight() + 4
+    end
+end
+
+-- "label    < value >": steps through a list of values
+local function Stepper(key, label, values, show, sub)
+    local t = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    t:SetPoint("TOPLEFT", 16, -(y + 4))
+    t:SetText(label)
+    local right = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    right:SetSize(24, 20)
+    right:SetText(">")
+    right:SetPoint("TOPLEFT", W - 60, -y)
+    local val = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    val:SetWidth(150)
+    val:SetPoint("RIGHT", right, "LEFT", -4, 0)
+    local left = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    left:SetSize(24, 20)
+    left:SetText("<")
+    left:SetPoint("RIGHT", val, "LEFT", -4, 0)
+    local function List() return type(values) == "function" and values() or values end
+    local function Index()
+        local list = List()
+        for i, v in ipairs(list) do if v == ns.db[key] then return i end end
+        return 1
+    end
+    local function Refresh() val:SetText(show(ns.db[key])) end
+    local function Step(d)
+        local list = List()
+        local i = Index() + d
+        if i < 1 then i = #list elseif i > #list then i = 1 end
+        ns.db[key] = list[i]
+        Refresh()
+        Apply(key)
+    end
+    left:SetScript("OnClick", function() Step(-1) end)
+    right:SetScript("OnClick", function() Step(1) end)
+    controls[#controls + 1] = Refresh
+    y = y + 26
+    if sub then
+        local s = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        s:SetPoint("TOPLEFT", 16, -(y - 4))
+        s:SetWidth(W - 220)
+        s:SetJustifyH("LEFT")
+        s:SetText(sub)
+        y = y + s:GetStringHeight() + 4
+    end
+end
+
+local function Buttons(list)
+    local x = 16
+    for _, b in ipairs(list) do
+        local btn = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+        btn:SetText(b[1])
+        local fs = btn:GetFontString()
+        btn:SetSize(math.max(120, (fs and fs:GetStringWidth() or 136) + 24), 22)
+        btn:SetPoint("TOPLEFT", x, -y)
+        btn:SetScript("OnClick", b[2])
+        x = x + btn:GetWidth() + 8
+        if x > W - 120 then x = 16; y = y + 26 end
+    end
+    y = y + 30
+end
+
+local function Range(from, to, step)
+    local t = {}
+    for v = from, to + step / 2, step do t[#t + 1] = math.floor(v * 100 + 0.5) / 100 end
+    return t
+end
+
+----------------------------------------------------------------------
+-- the page
+----------------------------------------------------------------------
+local function Build()
+    panel = CreateFrame("Frame", "DungeonPrepOptions")
+    panel.name = "Dungeon Prep"
+    panel:Hide()
+
+    local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalHuge")
+    title:SetPoint("TOPLEFT", 16, -14)
+    title:SetText("|cffe8b04aDungeon|r Prep")
+    local ver = panel:CreateFontString(nil, "ARTWORK", "GameFontDisable")
+    ver:SetPoint("LEFT", title, "RIGHT", 10, -2)
+    ver:SetText("v" .. ns.VERSION)
+    local logo = panel:CreateTexture(nil, "ARTWORK")
+    logo:SetTexture(ns.MEDIA .. "logo")
+    logo:SetSize(40, 40)
+    logo:SetPoint("TOPRIGHT", -36, -6)
+
+    local scroll = CreateFrame("ScrollFrame", "DungeonPrepOptionsScroll", panel, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 10, -52)
+    scroll:SetPoint("BOTTOMRIGHT", -30, 10)
+    content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(W, 1000)
+    scroll:SetScrollChild(content)
+
+    Heading("General")
+    Note("|cffe8b04a/dp|r  open the guide (or the dungeon list)\n|cffe8b04a/dp pick|r  choose dungeons\n|cffe8b04a/dp next|r  mark the step done\n|cffe8b04a/dp replan|r  plan the route again\n|cffe8b04a/dp arrow|r  show or hide the arrow\n|cffe8b04a/dp pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dp options|r  this page", "GameFontHighlight")
+    Check("showMinimap", "Show minimap button")
+    Check("reopen", "Open the guide again after login or reload", "If it was open when you left.")
+
+    Heading("Navigation")
+    Stepper("arrowMode", "Arrow to use", function()
+        local t = {}
+        for _, m in ipairs(ARROW_MODES) do
+            if m[1] ~= "tomtom" or (ns.Waypoint and ns.Waypoint.HasTomTom()) or ns.db.arrowMode == "tomtom" then t[#t + 1] = m[1] end
+        end
+        return t
+    end, function(v)
+        for _, m in ipairs(ARROW_MODES) do if m[1] == v then return m[2] end end
+        return v
+    end, (ns.Waypoint and ns.Waypoint.HasTomTom()) and "TomTom: stepping between spots and the count under the arrow only show on the Dungeon Prep arrow."
+        or "TomTom is not installed, so it is not in the list.")
+    Check("mapPin", "Mark on the world map")
+    Check("miniPin", "Mark on the minimap")
+    Check("taxiHint", "Arrow on the flight map", "Points at the flight path to pick.")
+    Stepper("arrowScale", "Arrow size", Range(0.6, 1.6, 0.1), Percent)
+    Check("arrowLock", "Lock arrow position")
+
+    Heading("Guide window")
+    Check("combatFold", "Fold up in combat, open again after")
+    Check("onTheWay", "Show the \"On the way\" box", "Open objectives you pass on the way to the next step.")
+    Stepper("upNext", "Steps shown under \"Up next\"", Range(2, 8, 1), tostring)
+    Stepper("windowScale", "Window size", Range(0.7, 1.5, 0.1), Percent)
+    Check("windowLock", "Lock window position")
+
+    Heading("Inside a dungeon")
+    Stepper("dungeonMode", "Guide window in a dungeon", { "open", "fold", "hide" }, function(v)
+        for _, m in ipairs(DUNGEON_MODES) do if m[1] == v then return m[2] end end
+        return v
+    end)
+    Check("warnEnter", "Warn when you go in with quests missing")
+
+    Heading("Targeting")
+    Check("markNpc", "Mark the NPC you're looking for", "An arrow over its nameplate when it's close.")
+    Stepper("raidMarker", "Raid marker from the Target button", Range(1, 8, 1), MarkerLabel)
+    Check("alertSound", "Sound and chat message when it's close")
+
+    Heading("Planning")
+    Check("includeOptional", "Include optional quests", "Long attunement chains and rare book drops.")
+    Check("useHearth", "Use the hearthstone in routes")
+    Stepper("levelsAbove", "Show a dungeon as \"almost\" this many levels early", Range(0, 6, 1), tostring)
+
+    Heading("Reset")
+    Buttons({
+        { "Reset window and arrow positions", function()
+            wipe(ns.db.window)
+            for _, n in ipairs({ "DungeonPrepGuide", "DungeonPrepPicker" }) do
+                local f = _G[n]
+                if f then f:ClearAllPoints(); f:SetPoint("CENTER") end
+            end
+            if ns.Arrow then ns.Arrow.ResetPosition() end
+            if ns.Guide and not InCombatLockdown() then ns.Guide:UpdateTargetButton() end
+            ns.Print("windows and arrow moved back.")
+        end },
+        { "Forget my ticks (this character)", function()
+            wipe(ns.cdb.manual); wipe(ns.cdb.skipQuest)
+            ns.Planner:Replan()
+            ns.Print("ticks and skipped quests forgotten for this character.")
+        end },
+        { "Forget learned flight paths", function()
+            wipe(ns.cdb.known)
+            ns.Planner:Replan()
+            ns.Print("flight paths forgotten. Open the flight map at a flight master to learn them again.")
+        end },
+    })
+
+    Heading("About")
+    Note("Dungeon Prep is made by |cffe8b04aNymalt Produksjon|r.", "GameFontHighlight")
+    Note("Quest data: QuestieDB (GPLv3, the Questie team) and Wowhead.")
+    local link = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
+    link:SetSize(200, 20)
+    link:SetPoint("TOPLEFT", 22, -y)
+    link:SetAutoFocus(false)
+    link:SetText("https://nymalt.no")
+    link:SetCursorPosition(0)
+    link:SetScript("OnTextChanged", function(self, user) if user then self:SetText("https://nymalt.no") end end)
+    link:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    link:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    local hint = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hint:SetPoint("LEFT", link, "RIGHT", 10, 0)
+    hint:SetText("Click and press Ctrl+C to copy")
+    y = y + 30
+
+    content:SetHeight(y + 20)
+    panel:SetScript("OnShow", function()
+        for _, f in ipairs(controls) do f() end
+    end)
+
+    if Settings and Settings.RegisterCanvasLayoutCategory then
+        category = Settings.RegisterCanvasLayoutCategory(panel, "Dungeon Prep")
+        Settings.RegisterAddOnCategory(category)
+    elseif InterfaceOptions_AddCategory then
+        InterfaceOptions_AddCategory(panel)
+    end
+end
+
+function O.Open()
+    if category and Settings and Settings.OpenToCategory then
+        Settings.OpenToCategory(category.GetID and category:GetID() or category.ID)
+    elseif InterfaceOptionsFrame_OpenToCategory then
+        InterfaceOptionsFrame_OpenToCategory(panel)
+        InterfaceOptionsFrame_OpenToCategory(panel) -- twice: the first call only opens the frame
+    end
+end
+
+function O:Init()
+    local ok, err = pcall(Build)
+    if not ok then ns.Print("settings page could not be made: %s", tostring(err)) end
+end

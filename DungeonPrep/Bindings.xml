@@ -1,0 +1,4 @@
+<Bindings>
+    <Binding name="CLICK DungeonPrepTargetButton:LeftButton" header="DUNGEONPREP">
+    </Binding>
+</Bindings>
