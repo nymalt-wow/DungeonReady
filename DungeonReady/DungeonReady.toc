@@ -15,7 +15,7 @@
 ## Author: Nymalt Produksjon
 ## X-Website: https://nymalt.no/en/addons/dungeon-ready/
 ## X-Curse-Project-ID: 1863016
-## Version: 0.11.12
+## Version: 0.11.14
 ## IconTexture: Interface\AddOns\DungeonReady\Media\logo
 ## SavedVariables: DungeonReadyDB
 ## SavedVariablesPerCharacter: DungeonReadyCharDB

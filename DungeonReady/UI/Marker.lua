@@ -19,7 +19,7 @@ local function Debug(...) if M.debug then ns.Print(...) end end
 
 local function NpcIdOf(unit)
     local guid = UnitGUID(unit)
-    if not guid then return end
+    if not guid or ns.Secret(guid) then return end
     local kind, _, _, _, _, id = strsplit("-", guid)
     if kind == "Creature" or kind == "Vehicle" then return tonumber(id), guid end
 end
@@ -34,12 +34,13 @@ function M.WantedNpc()
 end
 
 -- by ID, or by name: WoW Forever gave some NPCs new IDs
-local function IsWanted(unit)
+local function IsWantedRaw(unit)
     local want = ns.Guide.Active() and M.WantedNpc()
     if not want then return end
     local id, guid = NpcIdOf(unit)
     if not guid then return end
     local name = UnitName(unit)
+    if ns.Secret(name) then name = nil end
     if id == want.id or (name and want.name and name:lower() == want.name:lower()) then
         -- someone else's mob (tagged by a player outside your group), or dead: no use to you
         if UnitIsTapDenied and UnitIsTapDenied(unit) then return end
@@ -47,6 +48,13 @@ local function IsWanted(unit)
         return want, guid
     end
     Debug("find: %s (%s) is not %s (%s)", tostring(name), tostring(id), tostring(want.name), tostring(want.id))
+end
+
+-- never an error: what the game hides (secret values in dungeons and in
+-- combat) just means "not found"
+local function IsWanted(unit)
+    local ok, want, guid = pcall(IsWantedRaw, unit)
+    if ok then return want, guid end
 end
 
 ----------------------------------------------------------------------

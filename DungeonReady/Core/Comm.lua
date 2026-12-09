@@ -36,7 +36,10 @@ local newVersion       -- a newer version seen, told once
 local got = {}         -- [shortName] = count of new passes/caves, for one chat line
 local versions = {}    -- [shortName] = their Dungeon Ready version
 
-local function Short(name) return name and (Ambiguate and Ambiguate(name, "none") or name:match("^[^-]+")) end
+local function Short(name)
+    if not name or ns.Secret(name) then return end
+    return Ambiguate and Ambiguate(name, "none") or name:match("^[^-]+")
+end
 local function Me() return UnitName("player") end
 
 local function Send(msg, chan, target, first, prefix)
@@ -274,7 +277,8 @@ local function GroupNames()
     local raid = IsInRaid and IsInRaid()
     for i = 1, raid and n or (n - 1) do
         local name = UnitName(raid and ("raid" .. i) or ("party" .. i))
-        if name and name ~= Me() then out[Short(name)] = true end
+        local short = name and Short(name)
+        if short and short ~= Me() then out[short] = true end
     end
     return out
 end

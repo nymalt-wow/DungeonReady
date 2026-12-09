@@ -47,6 +47,10 @@ ns.PORTS = {
 ns.PASSES = {
     { a = 1437, b = 1417, map = 1437, x = 51.0, y = 8.5, name = "Thandol Span" },     -- Wetlands - Arathi Highlands
     { a = 1433, b = 1429, map = 1433, x = 15.5, y = 71.0, name = "Three Corners" },   -- Redridge - Elwynn Forest
+    -- learned in game (Bartur, December 2026)
+    { a = 1432, b = 1418, map = 1432, x = 47.10, y = 82.07 },  -- Loch Modan - Badlands
+    { a = 1431, b = 1434, map = 1431, x = 44.56, y = 87.73 },  -- Duskwood - Stranglethorn Vale
+    { a = 1453, b = 1429, map = 1453, x = 74.55, y = 93.47 },  -- Stormwind (the gate) - Elwynn Forest
 }
 
 -- Cave entrances written by hand (used until you have walked in yourself)
@@ -55,6 +59,7 @@ ns.PASSES = {
 -- mouth of a cave (cave = true: the way in is under ground)
 ns.PORTALS = {
     ULDA = { map = 1418, x = 35.2, y = 10.3, cave = true }, -- deep in the dig cave, Badlands
+    THANES = { map = 1455, x = 27.48, y = 48.01 },            -- in the tunnel under Ironforge
 }
 
 -- Way points to places you cannot walk straight to (down in a tunnel under a

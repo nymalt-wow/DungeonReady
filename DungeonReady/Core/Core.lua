@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.12"
+ns.VERSION = "0.11.14"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -254,6 +254,13 @@ function ns.Entrance(d)
     end
     if seed then return seed end
     return d and d.entrance
+end
+
+-- The modern client hides some unit facts (names, GUIDs) as "secret values"
+-- inside dungeons and in combat: an addon may pass them on, but not read them.
+-- True for such a value: then leave it alone.
+function ns.Secret(v)
+    return v ~= nil and issecretvalue ~= nil and issecretvalue(v) == true
 end
 
 function ns.QuestTitle(q, d)
