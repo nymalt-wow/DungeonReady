@@ -8,7 +8,7 @@ local G = ns.Geo
 -- Travel: how to get from where you are to the next step.
 --  * flight paths: the game only tells an addon which flight paths a
 --    character has while the flight map is open, so every visit to a
---    flight master is remembered (DungeonPrepCharDB.known).
+--    flight master is remembered (DungeonReadyCharDB.known).
 --  * hearthstone: its location is remembered when you bind it, or the
 --    first time you hearth there.
 --  * boats/zeppelins/tram: Data\Travel.lua
@@ -186,12 +186,12 @@ end
 -- straight down through the rock. So the way in is learned as you travel:
 --  * riding from one zone into another: the spot where you crossed
 --  * walking into a cave: its mouth
--- /dp pass marks the spot you stand on (used at the next crossing / cave).
+-- /dr pass marks the spot you stand on (used at the next crossing / cave).
 ----------------------------------------------------------------------
 local PASS_MERGE = 300 -- yards: the same pass learned again
 local CROSS_ZONE = 1.75 -- walking into another zone where no pass is known
-local MARK_RANGE = 600 -- yards: /dp pass belongs to a crossing this close
-local pending          -- /dp pass: { pos, at }
+local MARK_RANGE = 600 -- yards: /dr pass belongs to a crossing this close
+local pending          -- /dr pass: { pos, at }
 local lastCross        -- the last zone crossing / cave entry: { zA, zB, cave, zone, pos, at }
 
 local function PairKey(a, b)
@@ -670,7 +670,7 @@ function T.LegText(l)
     end
 end
 
--- /dp here: prints the current position (for fixing data)
+-- /dr here: prints the current position (for fixing data)
 function T.PrintHere()
     local map, x, y = G.Player()
     if map then ns.Print("map = %d, x = %.1f, y = %.1f  (%s)", map, x, y, G.ZoneName(map)) end

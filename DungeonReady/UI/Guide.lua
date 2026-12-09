@@ -128,7 +128,7 @@ local function Row(pool, parent, i, iconSize)
 end
 
 local function Build()
-    frame = UI.Window("DungeonPrepGuide", W, 300, "Dungeon Prep", true)
+    frame = UI.Window("DungeonReadyGuide", W, 300, "Dungeon Ready", true)
     frame:SetFrameStrata("LOW")
     frame.close:SetScript("OnClick", function() GD:Close() end)
     -- closed any other way (Escape): same as the close button
@@ -213,7 +213,7 @@ local function Build()
     -- "Target": a secure macro button (/targetexact <NPC>), the only way an
     -- addon may target something - it needs your click. Parented to UIParent
     -- so hiding the guide in combat never touches a protected frame.
-    local tb = CreateFrame("Button", "DungeonPrepTargetButton", UIParent, "SecureActionButtonTemplate")
+    local tb = CreateFrame("Button", "DungeonReadyTargetButton", UIParent, "SecureActionButtonTemplate")
     tb:SetSize(W - 24, 22)
     tb:SetFrameStrata("MEDIUM")
     tb:RegisterForClicks("AnyUp", "AnyDown")
@@ -242,7 +242,7 @@ local function Build()
     frame.targetBtn = tb
 
     local b2 = UI.Button(btns, "Waypoint", 78, 20, function() GD:SetWaypoint(true) end)
-    b2.tip = "Point the Dungeon Prep arrow at the next place to go"
+    b2.tip = "Point the Dungeon Ready arrow at the next place to go"
     b2:SetPoint("LEFT", b1, "RIGHT", 4, 0)
     local b3 = UI.Button(btns, "Done", 60, 20, function() GD:MarkCurrent(true) end)
     b3.tip = "Mark this step as done (normally automatic)"
@@ -323,7 +323,7 @@ function GD.ShoppingList()
     return out
 end
 
--- lines for "Your group": each member with Dungeon Prep, and what they need
+-- lines for "Your group": each member with Dungeon Ready, and what they need
 function GD.GroupLines(e)
     local out = {}
     if not (ns.Comm and e) then return out end
@@ -359,7 +359,7 @@ function GD.GroupLines(e)
         if text then out[#out + 1] = { text = text, right = right, icon = "do" } end
     end
     if #out > 0 and #without > 0 then
-        out[#out + 1] = { text = grey .. table.concat(without, ", ") .. ": no Dungeon Prep|r", icon = "lock" }
+        out[#out + 1] = { text = grey .. table.concat(without, ", ") .. ": no Dungeon Ready|r", icon = "lock" }
     end
     return out
 end
@@ -378,7 +378,7 @@ function GD:Layout()
     local names = {}
     for _, d in ipairs(sel) do names[#names + 1] = d.name end
     local active = (e and e.dungeon) or sel[1]
-    frame.title:SetText(#names > 0 and table.concat(names, " + ") or "Dungeon Prep")
+    frame.title:SetText(#names > 0 and table.concat(names, " + ") or "Dungeon Ready")
     if active then
         frame.dIcon:SetTexture(active.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         local what = e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
@@ -421,9 +421,9 @@ function GD:Layout()
     if not e then
         frame.empty:Show()
         if #PL.Selected() == 0 then
-            frame.empty:SetText("No dungeon chosen.\nType |cffe8b04a/dp|r or click the minimap button to pick one.")
+            frame.empty:SetText("No dungeon chosen.\nType |cffe8b04a/dr|r or click the minimap button to pick one.")
         elseif total > 0 then
-            frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with |cffe8b04a/dp|r.")
+            frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with |cffe8b04a/dr|r.")
         else
             frame.empty:SetText("Nothing to do for the chosen dungeons at your level.")
         end
@@ -799,12 +799,12 @@ function GD:ComputeLegs(force)
     frame.tipText = nil
     local fp, dist = T.FlightsLearned() and T.UnknownFlightNear(target, 500)
     if not T.FlightsLearned() then
-        frame.tipText = "Tip: talk to any flight master and open the flight map once, so Dungeon Prep knows which flight paths you have."
+        frame.tipText = "Tip: talk to any flight master and open the flight map once, so Dungeon Ready knows which flight paths you have."
     elseif fp then
         frame.tipText = ("Tip: pick up the flight path at |cffffd100%s|r while you are there."):format(fp.name)
     end
     if T.lastCave then
-        frame.tipText = ("This is inside a cave (|cffffd100%s|r). Find its entrance - Dungeon Prep remembers it once you walk in (or type /dp pass at the entrance)."):format(G.ZoneName(T.lastCave))
+        frame.tipText = ("This is inside a cave (|cffffd100%s|r). Find its entrance - Dungeon Ready remembers it once you walk in (or type /dr pass at the entrance)."):format(G.ZoneName(T.lastCave))
     end
 end
 
@@ -940,7 +940,7 @@ function GD:SetWaypoint(announce)
                 return
             end
             -- entrance not known yet: say so, and point at the spots
-            frame.tipText = ("The spots left are inside a cave (|cffffd100%s|r). Walk in once and Dungeon Prep remembers the entrance."):format(G.ZoneName(cave))
+            frame.tipText = ("The spots left are inside a cave (|cffffd100%s|r). Walk in once and Dungeon Ready remembers the entrance."):format(G.ZoneName(cave))
         end
         if i then
             spotKey = current.uid .. ":" .. i .. ":" .. (Progress(current) or "")
@@ -962,7 +962,7 @@ function GD:SetWaypoint(announce)
         if current and current.trade then ns.Waypoint.Clear() end -- a thing to buy: no place to point at
         return
     end
-    local name = p.name or "Dungeon Prep"
+    local name = p.name or "Dungeon Ready"
     local radius
     if p.isPass then
         -- a pass or a cave mouth is an area, not a point: "there" from further away
@@ -1012,7 +1012,7 @@ function GD:Back()
     if e and h[#h] == e.uid then table.remove(h) end
     local uid = table.remove(h)
     if not uid then
-        ns.Print("nothing to go back to. Skipped quests come back with |cffe8b04a/dp reset|r.")
+        ns.Print("nothing to go back to. Skipped quests come back with |cffe8b04a/dr reset|r.")
         return
     end
     ns.cdb.manual[uid] = false
@@ -1031,7 +1031,7 @@ function GD:SkipQuest()
     if e.quest and e.quest > 0 then
         -- remember how far you were: taking it later brings it back
         ns.cdb.skipQuest[e.quest] = Q.State(e.quest, e.dungeon)
-        ns.Print("skipped %s. Take it later and it comes back by itself (or /dp reset).", ns.QuestTitle(e.quest, e.dungeon))
+        ns.Print("skipped %s. Take it later and it comes back by itself (or /dr reset).", ns.QuestTitle(e.quest, e.dungeon))
         -- and the quests that needed it
         PL.ResetDropped()
         local also, seen = {}, {}

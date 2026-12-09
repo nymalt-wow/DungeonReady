@@ -1,7 +1,7 @@
 name: Release
 
-# Every push to main: if the version in DungeonPrep.toc has no release yet,
-# build DungeonPrep-<version>.zip and publish it as a new GitHub release.
+# Every push to main: if the version in DungeonReady.toc has no release yet,
+# build DungeonReady-<version>.zip and publish it as a new GitHub release.
 on:
   push:
     branches: [main]
@@ -19,7 +19,7 @@ jobs:
       - name: Read version
         id: v
         run: |
-          VERSION=$(grep -m1 '^## Version:' DungeonPrep/DungeonPrep.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
+          VERSION=$(grep -m1 '^## Version:' DungeonReady/DungeonReady.toc | sed 's/^## Version:[[:space:]]*//' | tr -d '\r')
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION"
 
@@ -37,7 +37,7 @@ jobs:
 
       - name: Build zip
         if: steps.check.outputs.exists == 'false'
-        run: zip -r "DungeonPrep-${{ steps.v.outputs.version }}.zip" DungeonPrep -x "*.DS_Store"
+        run: zip -r "DungeonReady-${{ steps.v.outputs.version }}.zip" DungeonReady -x "*.DS_Store"
 
       - name: Publish release
         if: steps.check.outputs.exists == 'false'
@@ -47,18 +47,18 @@ jobs:
           cat > notes.md <<NOTES
           ## Install
 
-          1. Download **DungeonPrep-${{ steps.v.outputs.version }}.zip** below (not "Source code").
+          1. Download **DungeonReady-${{ steps.v.outputs.version }}.zip** below (not "Source code").
           2. Right-click it → **Extract All…** and choose \`World of Warcraft\\_forever_\\Interface\\AddOns\` as the destination.
-          3. You should now have \`AddOns\\DungeonPrep\\DungeonPrep.toc\`. Restart WoW and type \`/dp\`.
+          3. You should now have \`AddOns\\DungeonReady\\DungeonReady.toc\`. Restart WoW and type \`/dr\`.
 
-          Updating: extract over the old one; your settings are kept. Or use [WowUp](https://wowup.io) → *Install from URL* → \`https://github.com/nymalt-wow/DungeonPrep\`.
+          Updating: extract over the old one; your settings are kept. Or use [WowUp](https://wowup.io) → *Install from URL* → \`https://github.com/nymalt-wow/DungeonReady\`.
 
-          **Norsk:** last ned zip-fila under, pakk den ut i \`_forever_\\Interface\\AddOns\`, start WoW på nytt og skriv \`/dp\`.
+          **Norsk:** last ned zip-fila under, pakk den ut i \`_forever_\\Interface\\AddOns\`, start WoW på nytt og skriv \`/dr\`.
 
           ## Changes
           NOTES
           gh release create "v${{ steps.v.outputs.version }}" \
-            "DungeonPrep-${{ steps.v.outputs.version }}.zip" \
-            --title "Dungeon Prep ${{ steps.v.outputs.version }}" \
+            "DungeonReady-${{ steps.v.outputs.version }}.zip" \
+            --title "Dungeon Ready ${{ steps.v.outputs.version }}" \
             --notes-file notes.md \
             --generate-notes

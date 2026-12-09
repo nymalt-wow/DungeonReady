@@ -8,13 +8,13 @@ local G = ns.Geo
 -- Our own direction arrow. Map waypoints (and TomTom's arrow) stop
 -- working in caves and other sub-maps, because you are no longer on the
 -- zone map. This arrow works from world positions, so it keeps pointing
--- in caves too. Drag it to move it; /dp arrow shows or hides it.
+-- in caves too. Drag it to move it; /dr arrow shows or hides it.
 ----------------------------------------------------------------------
 local frame, target
 local ARRIVED = 8 -- yards
 
 local function Build()
-    frame = CreateFrame("Frame", "DungeonPrepArrow", UIParent)
+    frame = CreateFrame("Frame", "DungeonReadyArrow", UIParent)
     frame:SetSize(64, 84)
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -105,7 +105,7 @@ function A.Set(map, x, y, title, radius)
     A.UpdatePins()
 end
 
--- our arrow on screen? (Options: arrow to use; /dp arrow hides it too)
+-- our arrow on screen? (Options: arrow to use; /dr arrow hides it too)
 function A.Wanted()
     return (ns.db.arrowMode or "dp") == "dp" and ns.db.arrowShown ~= false
 end
@@ -131,7 +131,7 @@ function A.Clear()
 end
 
 ----------------------------------------------------------------------
--- Map marks: the arrow's target as a Dungeon Prep mark on the world map
+-- Map marks: the arrow's target as a Dungeon Ready mark on the world map
 -- and on the minimap. They go away when you get there.
 ----------------------------------------------------------------------
 local mapPin, miniPin
@@ -152,7 +152,7 @@ local function MakePin(parent, size, name)
     f:SetScript("OnEnter", function(self)
         if not target then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Dungeon Prep", 1, 0.82, 0)
+        GameTooltip:AddLine("Dungeon Ready", 1, 0.82, 0)
         GameTooltip:AddLine(target.title or "", 1, 1, 1, true)
         GameTooltip:Show()
     end)
@@ -168,7 +168,7 @@ local function WorldPin()
         if mapPin then mapPin:Hide() end
         return
     end
-    mapPin = mapPin or MakePin(child, 26, "DungeonPrepMapPin")
+    mapPin = mapPin or MakePin(child, 26, "DungeonReadyMapPin")
     local m = wm.GetMapID and wm:GetMapID()
     local x, y
     if m == target.map then
@@ -196,7 +196,7 @@ local function MiniPin()
     end
     local east, north = Offset()
     if not east then if miniPin then miniPin:Hide() end return end
-    miniPin = miniPin or MakePin(Minimap, 18, "DungeonPrepMiniPin")
+    miniPin = miniPin or MakePin(Minimap, 18, "DungeonReadyMiniPin")
     local zoom = (Minimap:GetZoom() or 0) + 1
     local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom] or 466
     local r = Minimap:GetWidth() / 2

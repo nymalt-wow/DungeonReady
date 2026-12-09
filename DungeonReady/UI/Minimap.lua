@@ -7,7 +7,7 @@ ns:RegisterModule(M)
 -- Minimap button: left click = dungeons, right click = guide. Drag it.
 ----------------------------------------------------------------------
 function M:Init()
-    local b = CreateFrame("Button", "DungeonPrepMinimapButton", Minimap)
+    local b = CreateFrame("Button", "DungeonReadyMinimapButton", Minimap)
     b:SetSize(32, 32)
     b:SetFrameStrata("MEDIUM")
     b:SetFrameLevel(8)
@@ -45,7 +45,7 @@ function M:Init()
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddDoubleLine("Dungeon Prep", "v" .. ns.VERSION, 0.91, 0.69, 0.29, 0.6, 0.6, 0.6)
+        GameTooltip:AddDoubleLine("Dungeon Ready", "v" .. ns.VERSION, 0.91, 0.69, 0.29, 0.6, 0.6, 0.6)
         local done, total = ns.Planner.Progress()
         if total > 0 then GameTooltip:AddLine(("%d / %d steps"):format(done, total), 1, 1, 1) end
         GameTooltip:AddLine("Left click: show/hide guide", 0.8, 0.8, 0.8)

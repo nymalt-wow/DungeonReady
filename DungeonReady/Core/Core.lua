@@ -1,9 +1,9 @@
 local ADDON, ns = ...
-ns.VERSION = "0.10.12"
+ns.VERSION = "0.11.0"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
-BINDING_HEADER_DUNGEONPREP = "Dungeon Prep"
-_G["BINDING_NAME_CLICK DungeonPrepTargetButton:LeftButton"] = "Target and mark the quest NPC"
+BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
+_G["BINDING_NAME_CLICK DungeonReadyTargetButton:LeftButton"] = "Target and mark the quest NPC"
 
 ----------------------------------------------------------------------
 -- Event bus
@@ -25,7 +25,7 @@ end)
 
 function ns.Print(msg, ...)
     if select("#", ...) > 0 then msg = msg:format(...) end
-    DEFAULT_CHAT_FRAME:AddMessage("|cffe8b04aDungeon Prep|r: " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cffe8b04aDungeon Ready|r: " .. tostring(msg))
 end
 
 -- safe call: returns the first result, or nil when the API is missing/errors
@@ -45,12 +45,12 @@ local DB_DEFAULTS = {
     passes = {},       -- learned ways between zones: { a, b, map, x, y }
     caves = {},        -- [caveMapID] = { map, x, y }: learned cave entrances
     portals = {},      -- [dungeonKey] = { map, x, y }: where you really walk into the dungeon
-    guildUsers = {},   -- [name] = { ver, seen }: guildies we have heard from with Dungeon Prep
-    -- settings (Options > AddOns > Dungeon Prep)
+    guildUsers = {},   -- [name] = { ver, seen }: guildies we have heard from with Dungeon Ready
+    -- settings (Options > AddOns > Dungeon Ready)
     showMinimap = true,     -- minimap button
     reopen = true,          -- open the guide again after login / reload if it was open
     arrowMode = "dp",       -- "dp" (our arrow) | "tomtom" | "none"
-    mapPin = true,          -- Dungeon Prep mark on the world map
+    mapPin = true,          -- Dungeon Ready mark on the world map
     miniPin = true,         -- ... and on the minimap
     taxiHint = true,        -- arrow on the flight map
     arrowScale = 1,
@@ -122,24 +122,85 @@ function ns.Update()
     end
 end
 
+----------------------------------------------------------------------
+-- The addon was called Dungeon Prep (0.10 and older, folder DungeonPrep).
+-- Take its settings over once, and turn the old one off. Only ours: another
+-- addon of the same name exists, made by someone else.
+----------------------------------------------------------------------
+local OLD = "DungeonPrep"
+local function Meta(addon, field)
+    local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    if not get then return end
+    local ok, v = pcall(get, addon, field)
+    return ok and v or nil
+end
+local function OldIsOurs() return Meta(OLD, "Author") == "Nymalt Produksjon" end
+local function Copy(t)
+    if type(t) ~= "table" then return t end
+    local c = {}
+    for k, v in pairs(t) do c[k] = Copy(v) end
+    return c
+end
+
+local function TakeOverOld()
+    if not OldIsOurs() then return false end
+    local moved = false
+    if DungeonReadyDB == nil and type(_G.DungeonPrepDB) == "table" then
+        DungeonReadyDB = Copy(_G.DungeonPrepDB); moved = true
+    end
+    if DungeonReadyCharDB == nil and type(_G.DungeonPrepCharDB) == "table" then
+        DungeonReadyCharDB = Copy(_G.DungeonPrepCharDB); moved = true
+    end
+    return moved
+end
+
+local function TurnOffOld()
+    if not OldIsOurs() then return end
+    local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded)(OLD)
+    local disable = (C_AddOns and C_AddOns.DisableAddOn) or DisableAddOn
+    if disable then pcall(disable, OLD) end
+    if not loaded then return end
+    -- it runs this session too: hide it, and ask for a reload
+    for _, n in ipairs({ "DungeonPrepGuide", "DungeonPrepPicker", "DungeonPrepArrow", "DungeonPrepMinimapButton",
+                         "DungeonPrepTargetButton", "DungeonPrepMapPin", "DungeonPrepMiniPin" }) do
+        local f = _G[n]
+        if f and f.Hide and not (InCombatLockdown and InCombatLockdown() and f.IsProtected and f:IsProtected()) then f:Hide() end
+    end
+    if StaticPopupDialogs and StaticPopup_Show then
+        StaticPopupDialogs.DUNGEONREADY_RENAMED = {
+            text = "|cffe8b04aDungeon Prep|r is now called |cffe8b04aDungeon Ready|r.\n\n"
+                .. "Your settings have come along, and the old addon is turned off. Reload to finish.\n\n"
+                .. "|cff9d9d9dYou can delete the folder AddOns\\DungeonPrep afterwards.|r",
+            button1 = "Reload", button2 = "Later",
+            OnAccept = function() ReloadUI() end,
+            timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+        }
+        C_Timer.After(4, function() StaticPopup_Show("DUNGEONREADY_RENAMED") end)
+    end
+end
+
 ns:On("ADDON_LOADED", function(name)
     if name ~= ADDON then return end
-    DungeonPrepDB = Fill(DungeonPrepDB or {}, DB_DEFAULTS)
-    DungeonPrepCharDB = Fill(DungeonPrepCharDB or {}, CHAR_DEFAULTS)
-    ns.db, ns.cdb = DungeonPrepDB, DungeonPrepCharDB
+    local moved = TakeOverOld()
+    DungeonReadyDB = Fill(DungeonReadyDB or {}, DB_DEFAULTS)
+    DungeonReadyCharDB = Fill(DungeonReadyCharDB or {}, CHAR_DEFAULTS)
+    ns.db, ns.cdb = DungeonReadyDB, DungeonReadyCharDB
     -- older versions numbered the steps and matched quests by title on other
     -- data: forget those ticks and links, they point at the wrong steps now
-    if (DungeonPrepCharDB.dataFormat or 0) < 2 then
-        DungeonPrepCharDB.manual, DungeonPrepCharDB.questAlias = {}, {}
-        DungeonPrepCharDB.dataFormat = 2
+    if (DungeonReadyCharDB.dataFormat or 0) < 2 then
+        DungeonReadyCharDB.manual, DungeonReadyCharDB.questAlias = {}, {}
+        DungeonReadyCharDB.dataFormat = 2
     end
     -- "open the guide again after login": off = start closed
-    if not DungeonPrepDB.reopen then
-        DungeonPrepCharDB.guideShown, DungeonPrepCharDB.pickerShown = false, false
+    if not DungeonReadyDB.reopen then
+        DungeonReadyCharDB.guideShown, DungeonReadyCharDB.pickerShown = false, false
     end
     ns.BuildData()
-    if not next(DungeonPrepCharDB.selected) then
-        C_Timer.After(8, function() ns.Print("type |cffe8b04a/dp|r (or click the minimap button) to choose your dungeons.") end)
+    TurnOffOld()
+    if moved then
+        C_Timer.After(6, function() ns.Print("Dungeon Prep is now |cffe8b04aDungeon Ready|r - your settings came along. The command is now |cffe8b04a/dr|r.") end)
+    elseif not next(DungeonReadyCharDB.selected) then
+        C_Timer.After(8, function() ns.Print("type |cffe8b04a/dr|r (or click the minimap button) to choose your dungeons.") end)
     end
     for _, m in ipairs(ns.modules) do
         if m.Init then
@@ -223,8 +284,8 @@ end
 ----------------------------------------------------------------------
 -- Slash commands
 ----------------------------------------------------------------------
-SLASH_DUNGEONPREP1, SLASH_DUNGEONPREP2 = "/dp", "/dungeonprep"
-SlashCmdList.DUNGEONPREP = function(msg)
+SLASH_DUNGEONREADY1, SLASH_DUNGEONREADY2 = "/dr", "/dungeonready"
+SlashCmdList.DUNGEONREADY = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     if msg == "" then
         if #ns.Planner.Selected() > 0 then ns.Guide:Show() else ns.Picker:Toggle() end
@@ -267,12 +328,12 @@ SlashCmdList.DUNGEONPREP = function(msg)
         ns.Planner:Replan()
     else
         ns.Print("version %s", ns.VERSION)
-        ns.Print("/dp - open guide (or dungeons)   /dp pick - choose dungeons   /dp guide - show/hide guide   /dp next - mark step done")
-        ns.Print("/dp arrow - show/hide the direction arrow")
-        ns.Print("/dp plates - arrow over the quest NPC (friendly nameplates on/off)")
-        ns.Print("/dp replan - rebuild route   /dp flights - known flight paths   /dp reset - clear manual checks")
-        ns.Print("/dp options - settings (also in Options > AddOns > Dungeon Prep)")
-        ns.Print("/dp pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
-        ns.Print("/dp group - who in your group uses Dungeon Prep   /dp guild - who in your guild does")
+        ns.Print("/dr - open guide (or dungeons)   /dr pick - choose dungeons   /dr guide - show/hide guide   /dr next - mark step done")
+        ns.Print("/dr arrow - show/hide the direction arrow")
+        ns.Print("/dr plates - arrow over the quest NPC (friendly nameplates on/off)")
+        ns.Print("/dr replan - rebuild route   /dr flights - known flight paths   /dr reset - clear manual checks")
+        ns.Print("/dr options - settings (also in Options > AddOns > Dungeon Ready)")
+        ns.Print("/dr pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
+        ns.Print("/dr group - who in your group uses Dungeon Ready   /dr guild - who in your guild does")
     end
 end

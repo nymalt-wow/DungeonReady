@@ -10,7 +10,7 @@ ns:RegisterModule(M)
 -- key binding does that). What an addon may do:
 --  * draw its own arrow over the NPC's nameplate as soon as it shows;
 --  * tell you (sound + chat) that the NPC is right here.
--- Nameplates of friendly NPCs are off by default: /dp plates turns them on.
+-- Nameplates of friendly NPCs are off by default: /dr plates turns them on.
 ----------------------------------------------------------------------
 local arrows = {}   -- [nameplate] = arrow frame
 local alerted = {}  -- [guid] = true: one alert per NPC per step
@@ -80,7 +80,7 @@ local function Alert(want, guid)
     alerted[guid] = true
     if not ns.db.alertSound then return end
     PlaySound(SOUNDKIT and SOUNDKIT.MAP_PING or 3175, "Master")
-    local key = GetBindingKey("CLICK DungeonPrepTargetButton:LeftButton")
+    local key = GetBindingKey("CLICK DungeonReadyTargetButton:LeftButton")
     ns.Print("|cff73d973%s|r is right here - %s to target and mark.", want.name,
         key and ("press |cffffd100" .. key .. "|r") or "click Target in the guide")
 end
@@ -129,7 +129,7 @@ function M:Refresh()
 end
 
 ----------------------------------------------------------------------
--- /dp plates: friendly NPC nameplates on/off (your old setting is kept)
+-- /dr plates: friendly NPC nameplates on/off (your old setting is kept)
 ----------------------------------------------------------------------
 local CVARS = { "nameplateShowFriends", "nameplateShowFriendlyNPCs" }
 function M.TogglePlates()
@@ -163,7 +163,7 @@ function M:Init()
     if not ns.db.platesHint then
         ns.db.platesHint = true
         C_Timer.After(12, function()
-            ns.Print("tip: type |cffe8b04a/dp plates|r to show an arrow over the quest NPC as soon as it is in sight.")
+            ns.Print("tip: type |cffe8b04a/dr plates|r to show an arrow over the quest NPC as soon as it is in sight.")
         end)
     end
 end

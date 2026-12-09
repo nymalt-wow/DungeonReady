@@ -6,7 +6,7 @@ ns.Questie = Q
 -- Optional: Questie's database fills the gaps of our own data
 -- (levels, prerequisites, and above all WHERE the mobs / objects of a
 -- quest objective are). Everything is wrapped in pcall: a Questie update
--- can never break Dungeon Prep.
+-- can never break Dungeon Ready.
 ----------------------------------------------------------------------
 local DB, ZoneDB
 local function Ready()

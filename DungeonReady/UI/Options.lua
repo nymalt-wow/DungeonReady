@@ -4,7 +4,7 @@ ns.Options = O
 ns:RegisterModule(O)
 
 ----------------------------------------------------------------------
--- Settings page: Options > AddOns > Dungeon Prep (also /dp options).
+-- Settings page: Options > AddOns > Dungeon Ready (also /dr options).
 -- Account-wide, except "Forget my ticks", which is this character only.
 ----------------------------------------------------------------------
 local panel, content, category
@@ -18,7 +18,7 @@ end
 local function Percent(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end
 
 local ARROW_MODES = {
-    { "dp", "Dungeon Prep arrow" },
+    { "dp", "Dungeon Ready arrow" },
     { "tomtom", "TomTom arrow" },
     { "none", "No arrow" },
 }
@@ -165,13 +165,13 @@ end
 -- the page
 ----------------------------------------------------------------------
 local function Build()
-    panel = CreateFrame("Frame", "DungeonPrepOptions")
-    panel.name = "Dungeon Prep"
+    panel = CreateFrame("Frame", "DungeonReadyOptions")
+    panel.name = "Dungeon Ready"
     panel:Hide()
 
     local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalHuge")
     title:SetPoint("TOPLEFT", 16, -14)
-    title:SetText("|cffe8b04aDungeon|r Prep")
+    title:SetText("|cffe8b04aDungeon|r Ready")
     local ver = panel:CreateFontString(nil, "ARTWORK", "GameFontDisable")
     ver:SetPoint("LEFT", title, "RIGHT", 10, -2)
     ver:SetText("v" .. ns.VERSION)
@@ -180,7 +180,7 @@ local function Build()
     logo:SetSize(40, 40)
     logo:SetPoint("TOPRIGHT", -36, -6)
 
-    local scroll = CreateFrame("ScrollFrame", "DungeonPrepOptionsScroll", panel, "UIPanelScrollFrameTemplate")
+    local scroll = CreateFrame("ScrollFrame", "DungeonReadyOptionsScroll", panel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 10, -52)
     scroll:SetPoint("BOTTOMRIGHT", -30, 10)
     content = CreateFrame("Frame", nil, scroll)
@@ -188,7 +188,7 @@ local function Build()
     scroll:SetScrollChild(content)
 
     Heading("General")
-    Note("|cffe8b04a/dp|r  open the guide (or the dungeon list)\n|cffe8b04a/dp pick|r  choose dungeons\n|cffe8b04a/dp next|r  mark the step done\n|cffe8b04a/dp replan|r  plan the route again\n|cffe8b04a/dp arrow|r  show or hide the arrow\n|cffe8b04a/dp pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dp group|r  who in your group uses Dungeon Prep\n|cffe8b04a/dp options|r  this page", "GameFontHighlight")
+    Note("|cffe8b04a/dr|r  open the guide (or the dungeon list)\n|cffe8b04a/dr pick|r  choose dungeons\n|cffe8b04a/dr next|r  mark the step done\n|cffe8b04a/dr replan|r  plan the route again\n|cffe8b04a/dr arrow|r  show or hide the arrow\n|cffe8b04a/dr pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dr group|r  who in your group uses Dungeon Ready\n|cffe8b04a/dr options|r  this page", "GameFontHighlight")
     Check("showMinimap", "Show minimap button")
     Check("reopen", "Open the guide again after login or reload", "If it was open when you left.")
 
@@ -202,7 +202,7 @@ local function Build()
     end, function(v)
         for _, m in ipairs(ARROW_MODES) do if m[1] == v then return m[2] end end
         return v
-    end, (ns.Waypoint and ns.Waypoint.HasTomTom()) and "TomTom: stepping between spots and the count under the arrow only show on the Dungeon Prep arrow."
+    end, (ns.Waypoint and ns.Waypoint.HasTomTom()) and "TomTom: stepping between spots and the count under the arrow only show on the Dungeon Ready arrow."
         or "TomTom is not installed, so it is not in the list.")
     Check("mapPin", "Mark on the world map")
     Check("miniPin", "Mark on the minimap")
@@ -235,12 +235,12 @@ local function Build()
     Stepper("levelsAbove", "Show a dungeon as \"almost\" this many levels early", Range(0, 6, 1), tostring)
 
     Heading("Sharing")
-    Note("Other players with Dungeon Prep get what your addon has learned, without any chat messages.", "GameFontDisableSmall")
+    Note("Other players with Dungeon Ready get what your addon has learned, without any chat messages.", "GameFontDisableSmall")
     Check("shareGroup", "Share with my group", "Which dungeon quests each of you has, and passes and cave entrances.")
     Check("shareGuild", "Share with my guild", "Passes and cave entrances, and a note when a new version is out.")
     Check("shareNotify", "Tell me when I get something new", "One line in the chat.")
     Check("updatePopup", "Show a window when a newer version is out", "With the download link to copy. Once per version.")
-    -- guildies with Dungeon Prep: filled in when the page is shown
+    -- guildies with Dungeon Ready: filled in when the page is shown
     local who = Note("", "GameFontHighlightSmall")
     local whoY = y
     local function FillWho()
@@ -255,9 +255,9 @@ local function Build()
         end
         if on > 12 then names[#names + 1] = ("and %d more"):format(on - 12) end
         if #list == 0 then
-            who:SetText("Guildies with Dungeon Prep: |cff9d9d9dnone heard from yet (they show up when they log in).|r")
+            who:SetText("Guildies with Dungeon Ready: |cff9d9d9dnone heard from yet (they show up when they log in).|r")
         else
-            who:SetText(("Guildies with Dungeon Prep: |cffe8b04a%d online|r of %d  |cff9d9d9d(/dp guild lists them all)|r\n%s")
+            who:SetText(("Guildies with Dungeon Ready: |cffe8b04a%d online|r of %d  |cff9d9d9d(/dr guild lists them all)|r\n%s")
                 :format(on, #list, table.concat(names, ",  ")))
         end
     end
@@ -268,7 +268,7 @@ local function Build()
     Buttons({
         { "Reset window and arrow positions", function()
             wipe(ns.db.window)
-            for _, n in ipairs({ "DungeonPrepGuide", "DungeonPrepPicker" }) do
+            for _, n in ipairs({ "DungeonReadyGuide", "DungeonReadyPicker" }) do
                 local f = _G[n]
                 if f then f:ClearAllPoints(); f:SetPoint("CENTER") end
             end
@@ -289,7 +289,7 @@ local function Build()
     })
 
     Heading("About")
-    Note("Dungeon Prep is made by |cffe8b04aNymalt Produksjon|r.", "GameFontHighlight")
+    Note("Dungeon Ready is made by |cffe8b04aNymalt Produksjon|r.", "GameFontHighlight")
     Note("Quest data: QuestieDB (GPLv3, the Questie team) and Wowhead.")
     local link = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
     link:SetSize(200, 20)
@@ -319,7 +319,7 @@ local function Build()
     end)
 
     if Settings and Settings.RegisterCanvasLayoutCategory then
-        category = Settings.RegisterCanvasLayoutCategory(panel, "Dungeon Prep")
+        category = Settings.RegisterCanvasLayoutCategory(panel, "Dungeon Ready")
         Settings.RegisterAddOnCategory(category)
     elseif InterfaceOptions_AddCategory then
         InterfaceOptions_AddCategory(panel)

@@ -173,7 +173,7 @@ local function Header(i)
 end
 
 local function Build()
-    frame = UI.Window("DungeonPrepPicker", W, H, "Dungeon Prep")
+    frame = UI.Window("DungeonReadyPicker", W, H, "Dungeon Ready")
     frame:Hide()
     frame:SetScript("OnShow", function() ns.cdb.pickerShown = true; P:Refresh() end)
     frame:HookScript("OnHide", function() if not ns.loggingOut then ns.cdb.pickerShown = false end end)
@@ -188,7 +188,7 @@ local function Build()
     local intro = UI.Text(frame, 11, C.dim)
     intro:SetPoint("TOPLEFT", 14, -40)
     intro:SetWidth(W - 28)
-    intro:SetText("Pick one or more dungeons. Dungeon Prep plans one trip to collect every quest and pre-quest before you go in.")
+    intro:SetText("Pick one or more dungeons. Dungeon Ready plans one trip to collect every quest and pre-quest before you go in.")
     frame.intro = intro
 
     scroll = CreateFrame("ScrollFrame", nil, frame)

@@ -5,7 +5,7 @@ local _, ns = ...
 -- Routes and dock coordinates: Warcraft Wiki "WoW Forever - Transport
 -- connections", Wowhead / Warcraft Tavern dock positions (Dec 2026).
 -- Dock positions are uiMapID + x, y. To fix one: stand on the dock,
--- type /dp here, and put the numbers below.
+-- type /dr here, and put the numbers below.
 --
 -- faction: "Alliance" | "Horde" | nil (both)
 -- oneway : true when the ship only sails from a to b
@@ -42,7 +42,7 @@ ns.PORTS = {
 -- Passes between zones that have mountains between them: the arrow goes
 -- through these instead of straight at the wall. Only a few are written
 -- here (approximate); the rest are learned as you ride from zone to zone,
--- or marked with /dp pass, and those replace these.
+-- or marked with /dr pass, and those replace these.
 --   a, b = the two zones (uiMap), map/x/y = the pass on zone a's map
 ns.PASSES = {
     { a = 1437, b = 1417, map = 1437, x = 51.0, y = 8.5, name = "Thandol Span" },     -- Wetlands - Arathi Highlands

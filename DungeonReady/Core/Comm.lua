@@ -4,7 +4,7 @@ ns.Comm = C
 ns:RegisterModule(C)
 
 ----------------------------------------------------------------------
--- Sharing between players who have Dungeon Prep. Hidden addon messages:
+-- Sharing between players who have Dungeon Ready. Hidden addon messages:
 -- nothing shows in chat, players without the addon never see them.
 --
 --  * guild:  learned passes and cave entrances, and the newest version
@@ -20,10 +20,11 @@ ns:RegisterModule(C)
 --   D;dataVersion;mask                                   dungeon quests done
 --   L;id:state,id:state,...                              dungeon quests in the log
 ----------------------------------------------------------------------
-local PREFIX = "DungeonPrep"
+local PREFIX = "DungeonReady"
+local OLD_PREFIX = "DungeonPrep" -- the old name: only to tell old versions there is a new one
 local SEND_GAP = 1.0 -- seconds between messages (the game throttles addon messages)
-local RELEASES = "github.com/nymalt-wow/DungeonPrep/releases"
-local DOWNLOAD = "https://github.com/nymalt-wow/DungeonPrep/releases/latest"
+local RELEASES = "github.com/nymalt-wow/DungeonReady/releases"
+local DOWNLOAD = "https://github.com/nymalt-wow/DungeonReady/releases/latest"
 
 local queue = {}       -- { msg, chan, target }
 local trusted = {}     -- [sender] = true: seen on the guild or group channel
@@ -31,13 +32,13 @@ local synced = {}      -- [sender] = true: our passes already sent to them this 
 local members = {}     -- [shortName] = { ver, log = {[q]=state}, done = {[q]=true}, dv }
 local newVersion       -- a newer version seen, told once
 local got = {}         -- [shortName] = count of new passes/caves, for one chat line
-local versions = {}    -- [shortName] = their Dungeon Prep version
+local versions = {}    -- [shortName] = their Dungeon Ready version
 
 local function Short(name) return name and (Ambiguate and Ambiguate(name, "none") or name:match("^[^-]+")) end
 local function Me() return UnitName("player") end
 
-local function Send(msg, chan, target, first)
-    local item = { msg, chan, target }
+local function Send(msg, chan, target, first, prefix)
+    local item = { msg, chan, target, prefix }
     if first then table.insert(queue, 1, item) else queue[#queue + 1] = item end
 end
 
@@ -45,7 +46,7 @@ local function Flush()
     local item = table.remove(queue, 1)
     if not item then return end
     local fn = C_ChatInfo and C_ChatInfo.SendAddonMessage or SendAddonMessage
-    if fn then pcall(fn, PREFIX, item[1], item[2], item[3]) end
+    if fn then pcall(fn, item[4] or PREFIX, item[1], item[2], item[3]) end
 end
 
 local function GroupChannel()
@@ -77,8 +78,8 @@ local function UpdatePopup(v)
         C.popupAfterCombat = v
         return
     end
-    StaticPopupDialogs.DUNGEONPREP_UPDATE = StaticPopupDialogs.DUNGEONPREP_UPDATE or {
-        text = "|cffe8b04aDungeon Prep|r %s is out - you have %s.\n\nPress Ctrl+C to copy the link, and open it in your browser:",
+    StaticPopupDialogs.DUNGEONREADY_UPDATE = StaticPopupDialogs.DUNGEONREADY_UPDATE or {
+        text = "|cffe8b04aDungeon Ready|r %s is out - you have %s.\n\nPress Ctrl+C to copy the link, and open it in your browser:",
         button1 = OKAY or "OK",
         hasEditBox = true,
         editBoxWidth = 330,
@@ -96,7 +97,7 @@ local function UpdatePopup(v)
         EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
         EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
     }
-    StaticPopup_Show("DUNGEONPREP_UPDATE", v, ns.VERSION)
+    StaticPopup_Show("DUNGEONREADY_UPDATE", v, ns.VERSION)
 end
 
 local function SeeVersion(v)
@@ -214,10 +215,10 @@ local function SendAllWays(chan, target)
     end
 end
 
-local function Hello(chan, target, reply)
+local function Hello(chan, target, reply, prefix)
     local _, dv = Quests()
     local np, nc, sum = Counts()
-    Send(("H;%s;%s;%d;%d;%d;%d"):format(ns.VERSION, dv, np, nc, sum, reply and 1 or 0), chan, target, true)
+    Send(("H;%s;%s;%d;%d;%d;%d"):format(ns.VERSION, dv, np, nc, sum, reply and 1 or 0), chan, target, true, prefix)
 end
 
 -- a pass or cave this character just learned: tell guild and group
@@ -297,7 +298,7 @@ local function OnRoster()
     ns.RequestUpdate(0.5)
 end
 
--- members of the group that use Dungeon Prep (and those that do not)
+-- members of the group that use Dungeon Ready (and those that do not)
 function C.Members()
     local out, without = {}, {}
     for name in pairs(GroupNames()) do
@@ -336,7 +337,7 @@ local function AskRoster()
 end
 local function InGuild(name) return roster[Short(name)] ~= nil end
 
--- guildies who use Dungeon Prep: { name, ver, online }, online first
+-- guildies who use Dungeon Ready: { name, ver, online }, online first
 function C.GuildUsers()
     ReadRoster()
     local out = {}
@@ -433,6 +434,13 @@ handlers.L = function(f, chan, sender)
 end
 
 function C.Receive(prefix, msg, chan, sender)
+    if prefix == OLD_PREFIX and msg and sender and Short(sender) ~= Me() then
+        -- an old Dungeon Prep says hello: answer, so it shows its "new version" window
+        if msg:match("^H;") and not msg:match(";1$") and chan == "GUILD" and ns.db.shareGuild then
+            Hello("WHISPER", sender, true, OLD_PREFIX)
+        end
+        return
+    end
     if prefix ~= PREFIX or not msg or not sender then return end
     if Short(sender) == Me() then return end
     if not Allowed(chan, sender) then return end
@@ -447,8 +455,10 @@ end
 function C:Init()
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+        C_ChatInfo.RegisterAddonMessagePrefix(OLD_PREFIX)
     elseif RegisterAddonMessagePrefix then
         RegisterAddonMessagePrefix(PREFIX)
+        RegisterAddonMessagePrefix(OLD_PREFIX)
     end
     ns:On("CHAT_MSG_ADDON", C.Receive)
     ns:On("GUILD_ROSTER_UPDATE", ReadRoster)
@@ -464,29 +474,32 @@ function C:Init()
     if C_Timer.NewTicker then C_Timer.NewTicker(SEND_GAP, Flush) end
     -- say hello to the guild a little after login
     C_Timer.After(15, function()
-        if ns.db.shareGuild and IsInGuild and IsInGuild() then Hello("GUILD") end
+        if ns.db.shareGuild and IsInGuild and IsInGuild() then
+            Hello("GUILD")
+            Hello("GUILD", nil, false, OLD_PREFIX) -- old versions: "there is a new one"
+        end
         OnRoster()
     end)
 end
 
--- for /dp guild
+-- for /dr guild
 function C.PrintGuild()
     if not (IsInGuild and IsInGuild()) then ns.Print("you are not in a guild.") return end
     AskRoster()
     local list, on = C.GuildUsers(), 0
     for _, u in ipairs(list) do if u.online then on = on + 1 end end
-    ns.Print("%d in your guild use Dungeon Prep, %d online now:", #list, on)
+    ns.Print("%d in your guild use Dungeon Ready, %d online now:", #list, on)
     for _, u in ipairs(list) do
         ns.Print("  %s%s|r  %s", u.online and "|cff73d973" or "|cff9d9d9d", u.name, u.ver or "?")
     end
 end
 
--- for /dp group
+-- for /dr group
 function C.PrintGroup()
     if not GroupChannel() then ns.Print("you are not in a group.") return end
     local with, without = C.Members()
-    for _, w in ipairs(with) do ns.Print("  %s - Dungeon Prep %s", w.name, w.ver or "?") end
-    for _, n in ipairs(without) do ns.Print("  %s - |cff9d9d9dno Dungeon Prep (or not heard from yet)|r", n) end
+    for _, w in ipairs(with) do ns.Print("  %s - Dungeon Ready %s", w.name, w.ver or "?") end
+    for _, n in ipairs(without) do ns.Print("  %s - |cff9d9d9dno Dungeon Ready (or not heard from yet)|r", n) end
 end
 
 -- test hooks
