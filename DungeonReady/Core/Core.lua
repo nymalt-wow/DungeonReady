@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.35"
+ns.VERSION = "0.11.47"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -341,6 +341,10 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Comm.PrintGroup()
     elseif msg == "guild" then
         ns.Comm.PrintGuild()
+    elseif msg == "rec" or msg:match("^rec ") then
+        if ns.Travel then ns.Travel.Record(msg:match("^rec%s*(.*)$")) end
+    elseif msg == "route" then
+        if ns.Travel then ns.Travel.DebugRoute() end
     elseif msg == "pin" then
         ns.Arrow.DebugPin()
     elseif msg == "pass" then

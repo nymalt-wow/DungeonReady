@@ -51,7 +51,7 @@ end
 local function StepPlace(s)
     local d = s.dungeon
     if s.indoor then return INSIDE end -- Wowhead: done inside the instance
-    if s.map and s.x then return Place(s.map, s.x, s.y, s.text and s.text:match("^[^:(]+") or nil) end
+    if s.map and s.x then return Place(s.map, s.x, s.y, s.where or (s.text and s.text:match("^[^:(]+")) or nil) end
     local n = Npc(s.npcKey)
     if n then
         if n.map and n.x then return Place(n.map, n.x, n.y, n.name) end
@@ -153,6 +153,8 @@ local function Analyse(d)
             for _, o in ipairs(openDos[q]) do table.insert(s.deps, o) end
             openDos[q] = nil
         elseif lastOfQuest[q] then table.insert(s.deps, lastOfQuest[q]) end
+        -- an extra (a quest chain) goes step by step, in the order written
+        if d.extra and prevStep and prevStep ~= lastOfQuest[q] then table.insert(s.deps, prevStep) end
         if not (s.inside and s.type == "do") then gateOfQuest[q] = s end
         if s.type == "accept" then
             for _, pre in ipairs(Q.Prereqs(q)) do
@@ -189,6 +191,12 @@ local function Analyse(d)
     -- main quests: something to do inside
     d.mainQuests = {}
     for q in pairs(inside) do if q > 0 then d.mainQuests[q] = true end end
+    -- an extra has no inside: every quest of the chain counts
+    if d.extra then
+        for _, s in ipairs(d.steps) do
+            if s.quest and s.quest > 0 and ns.StepVisible(s) then d.mainQuests[s.quest] = true end
+        end
+    end
 end
 
 function P.ResetAnalysis()
@@ -372,6 +380,20 @@ function P.InsideRank(n)
     end
     if counted or not n.targets or #n.targets > 2 then return 1 end -- along the way (a group of mobs, a count)
     return 2 + (order and #order or 0) - 0.5 -- a boss we have no order for: before the known end boss
+end
+
+-- an extra (quest chain) you have not chosen: its next step, when you can
+-- do it now (level, faction), and you have not said "not now" to it
+function P.ExtraNext(d)
+    if not d.extra or ns.cdb.selected[d.key] or ns.cdb.ignored[d.key] then return end
+    if (UnitLevel("player") or 1) < (d.minLevel or 1) then return end
+    P.Assess(d) -- places and order
+    for _, s in ipairs(d.steps) do
+        if ns.StepVisible(s) and not Q.StepDone(s) then
+            if ns.cdb.extraSnooze and ns.cdb.extraSnooze[s.uid] then return end
+            return s
+        end
+    end
 end
 
 function P.CurrentInstance()
@@ -799,6 +821,15 @@ end
 
 function P:Replan()
     local level = UnitLevel("player") or 1
+    -- a dungeon with every quest done is no longer chosen: it is in "Done"
+    for key in pairs(ns.cdb.selected) do
+        local d = ns.dungeons[key]
+        if d and P.Assess(d).status == "done" then
+            ns.cdb.selected[key] = nil
+            ns.cdb.lastFinished = d.name
+            ns.Print("%s: every quest is done - taken off your list.", d.name)
+        end
+    end
     P.route, P.warnings, P.doneBefore = BuildRoute(P.Selected(), level)
     P.planLevel = level
     P.plannedAt = GetTime()

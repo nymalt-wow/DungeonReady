@@ -32,6 +32,7 @@ local cand, candSince
 function T.NoteSpeed()
     if not GetUnitSpeed then return end
     if IsInInstance and IsInInstance() then cand = nil return end -- speeds are secret in there
+    if IsMounted and IsMounted() then ns.cdb.seenMounted = true end
     if (UnitOnTaxi and UnitOnTaxi("player")) or (IsSwimming and IsSwimming())
         or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then cand = nil return end
     local _, run = GetUnitSpeed("player")
@@ -52,6 +53,38 @@ local function Speed()
     return RUN
 end
 T.Speed = Speed
+
+-- a mount (or a travel form): seen going faster than running for a while,
+-- or one in the mount list
+-- (not the mount list: it counts every mount in the game, also the ones you
+-- do not have)
+local function RidingSkill()
+    if not (GetNumSkillLines and GetSkillLineInfo) then return nil end
+    for i = 1, (ns.Try(GetNumSkillLines) or 0) do
+        local name, header, _, rank = GetSkillLineInfo(i)
+        if name and not header and name:find("Riding") and (rank or 0) > 0 then return true end
+    end
+    return false
+end
+-- a mount you own and can use here (nil: the game does not say)
+local function OwnMount()
+    if not (C_MountJournal and C_MountJournal.GetMountIDs and C_MountJournal.GetMountInfoByID) then return nil end
+    for _, id in ipairs(ns.Try(C_MountJournal.GetMountIDs) or {}) do
+        local info = { pcall(C_MountJournal.GetMountInfoByID, id) }
+        local usable, collected = info[1] and info[6], info[1] and info[12] -- (pcall's ok comes first)
+        if collected and usable then return true end
+    end
+    return false
+end
+-- riding skill and a mount (or seen riding, or a travel form)
+function T.HasMount()
+    if not ns.cdb then return false end
+    if (ns.cdb.travelSpeed or 0) > 9 or ns.cdb.seenMounted == true then return true end
+    local skill = RidingSkill()
+    if not skill then return false end
+    return OwnMount() ~= false
+end
+function T.Verb() return T.HasMount() and "Ride" or "Run" end
 
 -- right now: how fast you move (standing still: how fast you usually go)
 function T.SpeedNow()
@@ -238,7 +271,7 @@ local function KnownFlights()
         if not learned or ns.cdb.known[id] then
             local p = G.Pos(f)
             if p then
-                p.name, p.id, p.guess = f.name, id, not learned
+                p.name, p.id, p.guess, p.full = f.name, id, not learned, f.full
                 p.npc = T.FlightNpc(id)
                 out[#out + 1] = p
             end
@@ -302,6 +335,7 @@ function T:Init()
             acc = 0
             pcall(T.NoteSpeed)
             pcall(T.WatchTaxi)
+            pcall(T.RecordTick)
         end)
     end
     if hooksecurefunc and TakeTaxiNode then
@@ -369,6 +403,32 @@ for _, p in ipairs(NEXT) do
     nextOf[a .. ":" .. b], nextOf[b .. ":" .. a] = true, true
     listed[a], listed[b] = true, true
 end
+-- the level a zone starts at: riding through a zone far above your level
+-- means dying on the way, so the route goes round it (or over it)
+local ZONE_LEVEL = {
+    [1434] = 30, [1431] = 18, [1437] = 20, [1424] = 20, [1417] = 30, [1418] = 35,
+    [1427] = 43, [1428] = 50, [1435] = 35, [1419] = 45, [1430] = 55, [1425] = 40,
+    [1422] = 51, [1423] = 53, [1416] = 30, [1433] = 15, [1421] = 10,
+    [1442] = 15, [1443] = 30, [1444] = 40, [1441] = 25, [1446] = 40, [1449] = 48,
+    [1451] = 55, [1448] = 48, [1452] = 55, [1447] = 45, [1440] = 18, [1445] = 35,
+}
+local DANGER = 8   -- how much worse a dangerous zone is to cross
+local DANGER_GAP = 4 -- levels below the zone you can still get through
+function T.Dangerous(zone)
+    local l = zone and ZONE_LEVEL[zone]
+    return l and (UnitLevel("player") or 1) + DANGER_GAP < l
+end
+
+-- every zone and city we know by number (to find one by its name)
+local EXTRA_ZONES = { 1453, 1455, 1454, 1456, 1457, 1458, 2548 }
+function T.ZoneIds()
+    local out, seen = {}, {}
+    for id in pairs(listed) do out[#out + 1] = id; seen[id] = true end
+    for _, id in ipairs(EXTRA_ZONES) do if not seen[id] then out[#out + 1] = id end end
+    table.sort(out)
+    return out
+end
+
 -- true: neighbours; false: both known, not neighbours; nil: not known
 function T.Neighbours(a, b)
     if not (listed[a] and listed[b]) then return nil end
@@ -688,7 +748,7 @@ function T.Route(from, to, toName)
             if not ns.cdb.known[id] then
                 local p = G.Pos(f)
                 if p and (p.cont == from.cont or p.cont == to.cont) then
-                    p.name, p.learn, p.id, p.npc = f.name, true, id, T.FlightNpc(id)
+                    p.name, p.learn, p.id, p.npc, p.full = f.name, true, id, T.FlightNpc(id), f.full
                     flights[#flights + 1] = p
                 end
             end
@@ -725,13 +785,32 @@ function T.Route(from, to, toName)
     T.lastCave = cave and type(cave) == "number" and not inside and not caveEnt and cave or nil
     local function Zones(n)
         if n.isPass then return n.zA, n.zB end
-        n._zone = n._zone or G.ZoneAt(n)
+        if not n._zone then
+            local z = G.ZoneAt(n)
+            -- a flight master is stored on the continent's flight map, and the
+            -- game does not always tell the zone of a spot there: its name
+            -- does ("Thelsamar, Loch Modan")
+            if z and n.full and (not G.IsZone(z) or not (listed[z] or z == 1453 or z == 1455)) then
+                -- the place itself when it is a zone (Ironforge, Stormwind City), else its zone
+                z = G.ZoneByName(z, n.full:match("^([^,]+)")) or G.ZoneByName(z, n.full:match(",%s*(.+)$")) or z
+            end
+            n._zone = z
+        end
         return n._zone
     end
     -- on foot: across a zone border with known passes, go through a pass;
     -- into a cave with a known mouth, go through the mouth
+    T._zones = Zones
     local function WalkCost(a, b)
         local c = G.Dist(a, b) / sp
+        -- a zone far above your level at either end: go round it
+        do
+            local a1, a2 = Zones(a)
+            local b1, b2 = Zones(b)
+            local bad = 0
+            for _, z in ipairs({ a1, a2, b1, b2 }) do if T.Dangerous(z) then bad = 1 end end
+            if bad > 0 and not (b.isFlight or a.isFlight) then c = c * DANGER end
+        end
         if b == to and caveEnt and a ~= caveEnt then return c * 4 end
         local a1, a2 = Zones(a)
         local b1, b2 = Zones(b)
@@ -829,14 +908,85 @@ function T.Route(from, to, toName)
             l.out = (l.into == zA) and zB or zA
         end
     end
+    T._walkCost = WalkCost
+    merged = T.PickUpFlights(merged, Zones)
     for _, l in ipairs(merged) do
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
         elseif l.kind == "fly" then
             l.seconds = (T.FlightTime(l.from.id, l.to.id) or G.Dist(l.from, l.to) * FLY_DETOUR / FLY) + FLY_OVERHEAD
         elseif l.kind == "hearth" then l.seconds = HEARTH_CAST
-        else l.seconds = 180 end
+        else
+            -- a boat, a zeppelin, a swim: its own time
+            l.seconds = 180
+            for _, t in ipairs(ns.TRANSPORTS) do
+                local ka, kb = l.from.portKey, l.to.portKey
+                if (t.a == ka and t.b == kb) or (t.a == kb and t.b == ka) then l.seconds = t.minutes * 60 end
+            end
+        end
     end
     return merged, dist[to]
+end
+
+-- a flight master you do not have, close to a walk of the trip (in the
+-- same zone): stop by and learn it - it saves the long ride next time
+local FP_DETOUR = 900 -- yards off the way you still go for a flight path
+local FP_TOWN = 250   -- the same in a zone above your level (a town by the way)
+local function SegOff(p, a, b)
+    if not (p and a and b) or p.cont ~= a.cont or a.cont ~= b.cont then return math.huge end
+    local vx, vy = b.wx - a.wx, b.wy - a.wy
+    local len2 = vx * vx + vy * vy
+    local t = len2 > 0 and math.max(0, math.min(1, ((p.wx - a.wx) * vx + (p.wy - a.wy) * vy) / len2)) or 0
+    local cx, cy = a.wx + t * vx, a.wy + t * vy
+    return math.sqrt((p.wx - cx) ^ 2 + (p.wy - cy) ^ 2)
+end
+function T.PickUpFlights(legs, Zones)
+    if ns.db.learnFlights == false then return legs end
+    local open = {}
+    for id, f in pairs(FactionTable()) do
+        if not ns.cdb.known[id] then
+            local p = G.Pos(f)
+            if p then
+                p.name, p.learn, p.id, p.npc, p.full, p.isFlight = f.name, true, id, T.FlightNpc(id), f.full, true
+                open[#open + 1] = p
+            end
+        end
+    end
+    if #open == 0 then return legs end
+    local out, used = {}, {}
+    for _, l in ipairs(legs) do
+        local pick
+        if l.kind == "walk" and not (l.to.isFlight and l.to.learn) then
+            -- the zone the walk is in: the one both ends share (a pass is in
+            -- two), else both
+            local fa, fb = Zones(l.from)
+            local ta, tb = Zones(l.to)
+            local zs = {}
+            for _, z in ipairs({ fa, fb }) do if z and (z == ta or z == tb) then zs[z] = true end end
+            if not next(zs) then
+                if fa then zs[fa] = true end
+                if ta then zs[ta] = true end
+            end
+            local best
+            for _, f in ipairs(open) do
+                local fz = Zones(f)
+                local off = SegOff(f, l.from, l.to)
+                -- (in a zone above your level only a town's own flight
+                -- master, right by the way: Booty Bay, not across Stranglethorn)
+                local okZone = not T.Dangerous(fz) or off < FP_TOWN
+                if not used[f.id] and fz and zs[fz] and okZone and off < FP_DETOUR and (not best or off < best) then
+                    pick, best = f, off
+                end
+            end
+        end
+        if pick then
+            used[pick.id] = true
+            out[#out + 1] = { kind = "walk", from = l.from, to = pick }
+            out[#out + 1] = { kind = "walk", from = pick, to = l.to }
+        else
+            out[#out + 1] = l
+        end
+    end
+    return out
 end
 
 function T.Duration(sec)
@@ -847,6 +997,7 @@ end
 
 local KIND_TEXT = {
     boat = "Take the boat", zeppelin = "Take the zeppelin", tram = "Take the Deeprun Tram", airship = "Take the airship",
+    swim = "Swim along the coast (keep close to the shore)",
 }
 -- one line of text per leg
 function T.LegText(l)
@@ -863,7 +1014,7 @@ function T.LegText(l)
             into = (l.to.zA == fromZone) and l.to.zB or l.to.zA
             out = (into == l.to.zA) and l.to.zB or l.to.zA
         end
-        return ("Ride through the pass from %s to |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
+        return ("%s through the pass from %s to |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(T.Verb(),
             G.ZoneName(out), G.ZoneName(into), G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.isCave then
         return ("Go to the cave entrance  |cff9d9d9d(%s %s)|r"):format(G.ZoneName(l.to.map), G.Coords(l.to))
@@ -891,4 +1042,102 @@ end
 function T.PrintHere()
     local map, x, y = G.Player()
     if map then ns.Print("map = %d, x = %.1f, y = %.1f  (%s)", map, x, y, G.ZoneName(map)) end
+end
+
+-- /dr route: how the trip to the current step was worked out (for fixing)
+function T.DebugRoute()
+    local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
+    if not legs or #legs == 0 then ns.Print("route: no legs.") return end
+    local Z, W = T._zones, T._walkCost
+    local function zn(n)
+        if not (Z and n) then return "?" end
+        local a, b = Z(n)
+        return tostring(a) .. (b and ("/" .. tostring(b)) or "")
+    end
+    ns.Print("route: speed %.1f yd/s, flights known: %s", Speed(), T.FlightsLearned() and "yes" or "no (all)")
+    for i, l in ipairs(legs) do
+        local extra = ""
+        if l.kind == "walk" and W then
+            local raw = G.Dist(l.from, l.to) / Speed()
+            local w = W(l.from, l.to)
+            extra = raw < math.huge and (" cost x%.2f"):format(w / math.max(raw, 0.01)) or ""
+        end
+        local d = G.Dist(l.from, l.to)
+        ns.Print("%d %s %s [%s] -> %s [%s] %s%s", i, l.kind, l.from.name or "you", zn(l.from),
+            l.to.name or "?", zn(l.to), d < math.huge and (math.floor(d) .. "yd") or "other continent", extra)
+    end
+    local me = G.PlayerPos()
+    if me then
+        local n = 0
+        for id, f in pairs(FactionTable()) do
+            if ns.cdb.known[id] then
+                local p = G.Pos(f)
+                if p then p.full = f.full end
+                n = n + 1
+                local d = p and G.Dist(me, p)
+                if p then ns.Print("  flight %s [%s] %s", f.name or id, zn(p), d < math.huge and (math.floor(d) .. "yd") or "other continent") end
+            end
+        end
+        ns.Print("  you [%s]", zn(me))
+    end
+end
+
+----------------------------------------------------------------------
+-- /dr rec: record a trip you make (a swim, a way over a mountain) as
+-- points across maps, with the time it takes - to be built in for all.
+--   /dr rec start <name>   start (a point where you stand)
+--   /dr rec [note]         a point here, with a note ("in the water")
+--   /dr rec stop           last point, and the time it took
+-- While recording, a point is also kept every 15 s when you have moved.
+----------------------------------------------------------------------
+local REC_EVERY, REC_MOVE = 15, 40
+local recLast, recAcc = nil, 0
+local function RecPoint(note)
+    local r = ns.db.recording
+    if not r then return end
+    local map, x, y = G.Player()
+    local me = G.PlayerPos()
+    local pt = { t = math.floor(GetTime() - r.start), note = note }
+    if map and x then pt.map, pt.x, pt.y = map, math.floor(x * 100 + 0.5) / 100, math.floor(y * 100 + 0.5) / 100 end
+    if me then pt.cont, pt.wx, pt.wy = me.cont, math.floor(me.wx), math.floor(me.wy) end
+    if IsSwimming and IsSwimming() then pt.swim = true end
+    table.insert(r.points, pt)
+    recLast = me
+    return pt
+end
+
+function T.Record(arg)
+    arg = arg or ""
+    local cmd, rest = arg:match("^(%S*)%s*(.-)$")
+    if cmd == "start" then
+        ns.db.recordings = ns.db.recordings or {}
+        ns.db.recording = { name = rest ~= "" and rest or ("trip " .. (#ns.db.recordings + 1)), start = GetTime(),
+            when = time and time() or 0, points = {} }
+        RecPoint("start")
+        ns.Print("recording |cffffd100%s|r: type |cffe8b04a/dr rec|r at every turn (|cffe8b04a/dr rec in the water|r adds a note), |cffe8b04a/dr rec stop|r at the end. A point is also kept every 15 s.", ns.db.recording.name)
+    elseif cmd == "stop" then
+        local r = ns.db.recording
+        if not r then ns.Print("not recording.") return end
+        RecPoint("end")
+        r.seconds = math.floor(GetTime() - r.start)
+        table.insert(ns.db.recordings, r)
+        ns.db.recording = nil
+        ns.Print("recorded |cffffd100%s|r: %d points, %d:%02d. Do a /reload so it is saved to the file.", r.name, #r.points, r.seconds / 60, r.seconds % 60)
+    else
+        if not ns.db.recording then ns.Print("start with |cffe8b04a/dr rec start <name>|r.") return end
+        local pt = RecPoint(arg ~= "" and arg or nil)
+        ns.Print("point %d%s (%s)", #ns.db.recording.points, arg ~= "" and (": " .. arg) or "",
+            pt.map and ("%s %.1f, %.1f"):format(G.ZoneName(pt.map), pt.x, pt.y) or "no map here")
+    end
+end
+
+-- the 15 s points (called once a second)
+function T.RecordTick()
+    local r = ns.db.recording
+    if not r then return end
+    recAcc = recAcc + 1
+    if recAcc < REC_EVERY then return end
+    recAcc = 0
+    local me = G.PlayerPos()
+    if not recLast or not me or G.Dist(me, recLast) >= REC_MOVE then RecPoint() end
 end

@@ -31,7 +31,7 @@ local function StepParts(e)
         return ("Accept %s%s|r"):format(UI.Hex(C.goldL), title or "?"),
             (e.text or (npcName and ("from " .. npcName)) or "") .. (note and ("\n|cffffb84d! " .. note.text .. "|r") or "")
     elseif e.type == "turnin" then
-        local sub = e.text or (npcName and ("to " .. npcName)) or ""
+        local sub = (e.text or (npcName and ("to " .. npcName)) or "") .. (e.tip and ("\n|cff9d9d9d" .. e.tip .. "|r") or "")
         if e.inside then
             -- the quest giver is only in the dungeon: walk out and it is a second run
             sub = sub .. "\n|cffffb84d! Hand it in before you leave - " .. (npcName or "the quest giver") .. " is only in here.|r"
@@ -95,6 +95,48 @@ local function SegDist(p, a, b)
     local cx, cy = a.wx + t * vx, a.wy + t * vy
     return math.sqrt((p.wx - cx) ^ 2 + (p.wy - cy) ^ 2)
 end
+-- steps of dungeons you have not chosen, close to you (looked up every few
+-- seconds: it goes through every dungeon for your level)
+local OTHER_NEAR = 150
+local otherCache, otherAt = {}, 0
+local function OtherSteps()
+    local now = GetTime()
+    if now - otherAt < 5 then return otherCache end
+    otherAt, otherCache = now, {}
+    local level = UnitLevel("player") or 1
+    for _, key in ipairs(ns.dungeonOrder) do
+        local d = ns.dungeons[key]
+        if d and not d.extra and not ns.cdb.selected[key] and not ns.cdb.ignored[key] then
+            local a = PL.Assess(d)
+            if a.status == "ready" or a.status == "almost" then
+                for _, s in ipairs(d.steps) do
+                    local q = s.quest
+                    if q and q > 0 and not s.inside and s.place and ns.StepVisible(s) and not Q.StepDone(s)
+                        and not (a.locked and a.locked[q]) then
+                        local st = Q.State(q, d)
+                        if (s.type == "accept" and st == 0) or (s.type == "turnin" and st == 2) or (s.type == "do" and st == 1) then
+                            otherCache[#otherCache + 1] = { s = s, d = d }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return otherCache
+end
+function GD.NearbyOther(me)
+    local out, seen = {}, {}
+    for _, o in ipairs(OtherSteps()) do
+        local p = G.Pos(o.s.place)
+        local d = p and p.cont == me.cont and G.Dist(me, p)
+        if d and d <= OTHER_NEAR and not seen[o.s.quest .. o.s.type] then
+            seen[o.s.quest .. o.s.type] = true
+            out[#out + 1] = { e = o.s, d = d, extra = o.d, other = true }
+        end
+    end
+    return out
+end
+
 local function OnTheWay(e, target)
     local me = G.PlayerPos()
     if not (me and e) then return {} end
@@ -133,6 +175,23 @@ local function OnTheWay(e, target)
                 out[#out + 1] = { e = n, d = d, turnin = true }
             end
         end
+    end
+    -- extras you have not chosen: their next step, when you pass it
+    for _, key in ipairs(ns.dungeonOrder) do
+        local d = ns.dungeons[key]
+        local s = d and d.extra and PL.ExtraNext(d)
+        local p = s and s.place and G.Pos(s.place)
+        if p and p.cont == me.cont then
+            local d2 = G.Dist(me, p)
+            if d2 <= WAY_NEAR or (target and target.cont == me.cont and SegDist(p, me, target) <= WAY_PATH) then
+                out[#out + 1] = { e = s, d = d2, extra = d }
+            end
+        end
+    end
+    -- dungeons you have not chosen: a quest of theirs right where you are
+    -- (one to pick up at your level, or one in your log)
+    for _, s in ipairs(GD.NearbyOther(me)) do
+        out[#out + 1] = s
     end
     table.sort(out, function(a, b) return a.d < b.d end)
     while #out > 3 do table.remove(out) end
@@ -433,7 +492,11 @@ function GD:Layout()
         local what = e and inst and e.type ~= "enter" and not e.inside and "Leaving the dungeon"
             or e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
             or (e and e.phase == PL.AFTER and "Turning in") or "Collecting quests"
-        frame.banner:SetText(("%s for %s%s|r  |cff9d9d9d(lvl %s)|r"):format(what, UI.Hex(C.goldL), active.name, active.levels or "?"))
+        if active.extra then
+            frame.banner:SetText(("Extra: %s%s|r  |cff9d9d9d(lvl %s)|r"):format(UI.Hex(C.goldL), active.name, active.levels or "?"))
+        else
+            frame.banner:SetText(("%s for %s%s|r  |cff9d9d9d(lvl %s)|r"):format(what, UI.Hex(C.goldL), active.name, active.levels or "?"))
+        end
     else
         frame.dIcon:SetTexture(nil)
         frame.banner:SetText("")
@@ -470,7 +533,9 @@ function GD:Layout()
     frame.kit:SetShown(not e)
     if not e then
         frame.empty:Show()
-        if #PL.Selected() == 0 then
+        if #PL.Selected() == 0 and ns.cdb.lastFinished then
+            frame.empty:SetText(("|cff73d973All done!|r Every quest for %s is finished.\nPick new dungeons with the |cffe8b04aDungeons|r button above (or |cffe8b04a/dr pick|r)."):format(ns.cdb.lastFinished))
+        elseif #PL.Selected() == 0 then
             frame.empty:SetText("No dungeon chosen.\nClick the |cffe8b04aDungeons|r button above (or type |cffe8b04a/dr pick|r) to pick one.")
         elseif total > 0 then
             frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with the |cffe8b04aDungeons|r button above (or |cffe8b04a/dr pick|r).")
@@ -608,7 +673,45 @@ function GD:Layout()
                     local r = Row(wayRows, frame, i, 12)
                     UI.SetIcon(r.icon, "do")
                     local prog = GD.Progress and GD.Progress(w.e)
-                    if w.turnin then
+                    r:EnableMouse(w.extra and true or false)
+                    r.extra = w.extra and { d = w.extra, s = w.e } or nil
+                    if w.extra then
+                        UI.SetIcon(r.icon, w.e.type == "turnin" and "turnin" or (w.e.type == "do" and "do" or "accept"))
+                        if w.other then
+                            local npc = w.e.npcKey and ns.NPCS[w.e.npcKey]
+                            local verb = w.e.type == "turnin" and "Turn in" or (w.e.type == "accept" and "Accept" or "")
+                            r.text:SetText(("|cffe8b04a[%s]|r %s %s|cff9d9d9d%s|r"):format(w.extra.name, verb,
+                                ns.QuestTitle(w.e.quest, w.extra), npc and (": " .. npc.name) or ""))
+                        else
+                            r.text:SetText(("|cffe8b04a[Extra]|r %s|cff9d9d9d: %s|r"):format(w.extra.name, w.e.where or w.e.text or ""))
+                        end
+                        if not r.extraHooked then
+                            r.extraHooked = true
+                            -- left click: into the trip; right click: not now
+                            r:SetScript("OnMouseUp", function(self, button)
+                                local x = self.extra
+                                if not x then return end
+                                if button == "RightButton" then
+                                    ns.cdb.extraSnooze = ns.cdb.extraSnooze or {}
+                                    ns.cdb.extraSnooze[x.s.uid] = true
+                                else
+                                    ns.cdb.selected[x.d.key] = true
+                                    PL:Replan()
+                                end
+                                ns.RequestUpdate(0)
+                            end)
+                            r:SetScript("OnEnter", function(self)
+                                if not self.extra then return end
+                                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                                GameTooltip:AddLine(self.extra.d.name)
+                                GameTooltip:AddLine(self.extra.s.text or "", 1, 1, 1, true)
+                                GameTooltip:AddLine("Left-click: add it to the trip", 0.45, 0.85, 0.45)
+                                GameTooltip:AddLine("Right-click: not now", 0.6, 0.6, 0.6)
+                                GameTooltip:Show()
+                            end)
+                            r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        end
+                    elseif w.turnin then
                         UI.SetIcon(r.icon, "turnin")
                         local npc = w.e.npcKey and ns.NPCS[w.e.npcKey]
                         r.text:SetText(("Turn in %s|cff9d9d9d: %s|r"):format(ns.QuestTitle(w.e.quest, w.e.dungeon), npc and npc.name or "ready"))
@@ -699,6 +802,7 @@ function GD:Layout()
                 local t = StepParts(n)
                 local right
                 if inHere then t, right = InsideLine(n) end
+                if n.dungeon and n.dungeon.extra then t = "|cffe8b04a[Extra]|r " .. t end
                 r.text:SetText(t)
                 local np = Where(n)
                 r.right:SetText(right or (np and G.ZoneName(np.map)) or (n.inside and "dungeon" or ""))
@@ -1262,7 +1366,12 @@ function GD:ComputeLegs(force)
     if not T.FlightsLearned() then
         frame.tipText = "Tip: talk to any flight master and open the flight map once, so Dungeon Ready knows which flight paths you have."
     elseif fp then
-        frame.tipText = ("Tip: pick up the flight path at |cffffd100%s|r while you are there."):format(fp.name)
+        -- (a stop of the trip already when it is on the way: no tip then)
+        local inTrip = false
+        for _, l in ipairs(legs or {}) do if l.to and l.to.learn and l.to.name == fp.name then inTrip = true end end
+        if not inTrip then
+            frame.tipText = ("|cffffd100Get the flight path at %s|r (you do not have it) - it saves a long way back."):format(fp.name)
+        end
     end
     if T.lastCave then
         frame.tipText = ("This is inside a cave (|cffffd100%s|r). Find its entrance - Dungeon Ready remembers it once you walk in (or type /dr pass at the entrance)."):format(G.ZoneName(T.lastCave))

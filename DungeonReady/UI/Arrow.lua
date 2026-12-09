@@ -114,6 +114,11 @@ function A.DistText(d)
     if sp and sp > 0 and d >= 30 then
         text = text .. ("  |cff9d9d9d~%s|r"):format(Clock(d / sp))
     end
+    -- a long way on foot with a mount in the bags
+    if d >= 300 and T.HasMount() and IsOutdoors and IsOutdoors() and not (IsMounted and IsMounted())
+        and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
+        text = text .. "  |cffff9040mount up|r"
+    end
     return text
 end
 

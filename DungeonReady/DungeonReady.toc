@@ -15,7 +15,7 @@
 ## Author: Nymalt Produksjon
 ## X-Website: https://nymalt.no/en/addons/dungeon-ready/
 ## X-Curse-Project-ID: 1863016
-## Version: 0.11.35
+## Version: 0.11.47
 ## IconTexture: Interface\AddOns\DungeonReady\Media\logo
 ## SavedVariables: DungeonReadyDB
 ## SavedVariablesPerCharacter: DungeonReadyCharDB
@@ -25,6 +25,7 @@ Core\Core.lua
 Data\Generated.lua
 Data\Travel.lua
 Data\Overrides.lua
+Data\Extras.lua
 Core\Geo.lua
 Core\Quests.lua
 Core\Questie.lua

@@ -11,6 +11,10 @@ local _, ns = ...
 -- oneway : true when the ship only sails from a to b
 ----------------------------------------------------------------------
 ns.PORTS = {
+    -- a swim, not a boat: along the coast from Westfall to Booty Bay (safe at
+    -- a low level, where Stranglethorn on foot is not; recorded in game)
+    westfall_shore   = { name = "Westfall south shore (swim to Booty Bay)", map = 1436, x = 44.4, y = 92.4 },
+    bb_landing       = { name = "Booty Bay, lower level (swim to Westfall)", map = 1434, x = 27.6, y = 76.7 },
     stormwind_harbor = { name = "Stormwind Harbor (boat to Auberdine)",  map = 1453, x = 21.8, y = 56.9 },
     tram_sw          = { name = "Deeprun Tram (Stormwind)",              map = 1453, x = 69.6, y = 30.3 },
     tram_if          = { name = "Deeprun Tram (Ironforge)",              map = 1455, x = 63.6, y = 29.3 },
@@ -52,6 +56,7 @@ ns.PASSES = {
     { a = 1431, b = 1434, map = 1431, x = 44.56, y = 87.73 },  -- Duskwood - Stranglethorn Vale
     { a = 1453, b = 1429, map = 1453, x = 74.55, y = 93.47 },  -- Stormwind (the gate) - Elwynn Forest
     { a = 1455, b = 1426, map = 1455, x = 15.07, y = 85.87 },  -- Ironforge (the gate) - Dun Morogh
+    { a = 1429, b = 1436, map = 1429, x = 24.4, y = 80.2 },    -- Elwynn Forest - Westfall (the bridge)
     { a = 1426, b = 1432, map = 1426, x = 86.24, y = 51.28 },  -- Dun Morogh - Loch Modan (the tunnel)
 }
 
@@ -88,6 +93,35 @@ ns.VIAS = {
         { map = 1455, x = 33.98, y = 52.60 }, { map = 1455, x = 34.93, y = 52.49 },
         { map = 1455, x = 36.12, y = 50.89 }, { map = 1455, x = 39.48, y = 51.02 },
         { map = 1455, x = 36.81, y = 53.54 }, { map = 1455, x = 33.79, y = 48.74 },
+    },
+    -- down to the south shore of Westfall (from Alexston Farmstead, recorded)
+    ["1436:44.4:92.4"] = {
+        { map = 1436, x = 35.24, y = 51.03 }, { map = 1436, x = 33.13, y = 54.11 },
+        { map = 1436, x = 31.38, y = 57.57 }, { map = 1436, x = 31.57, y = 62.09 },
+        { map = 1436, x = 32.94, y = 66.12 }, { map = 1436, x = 34.22, y = 70.19 },
+        { map = 1436, x = 35.14, y = 74.53 }, { map = 1436, x = 35.83, y = 78.73 },
+        { map = 1436, x = 38.50, y = 80.57 }, { map = 1436, x = 38.98, y = 84.98 },
+        { map = 1436, x = 41.16, y = 88.02 }, { map = 1436, x = 43.79, y = 90.09 },
+    },
+    -- the swim along the coast, Westfall south shore -> Booty Bay landing
+    ["1434:27.6:76.7"] = {
+        { map = 1436, x = 44.42, y = 92.45 }, { map = 1436, x = 45.00, y = 98.52 },
+        { map = 1434, x = 13.34, y = 17.17 }, { map = 1434, x = 14.54, y = 21.91 },
+        { map = 1434, x = 15.60, y = 26.73 }, { map = 1434, x = 16.48, y = 31.63 },
+        { map = 1434, x = 17.36, y = 36.53 }, { map = 1434, x = 18.32, y = 39.54 },
+        { map = 1434, x = 19.29, y = 44.34 }, { map = 1434, x = 20.31, y = 49.17 },
+        { map = 1434, x = 21.27, y = 53.72 }, { map = 1434, x = 22.25, y = 58.40 },
+        { map = 1434, x = 22.84, y = 61.76 }, { map = 1434, x = 22.97, y = 64.67 },
+        { map = 1434, x = 24.56, y = 69.08 }, { map = 1434, x = 25.81, y = 71.85 },
+        { map = 1434, x = 27.07, y = 74.63 },
+    },
+    -- Booty Bay: from the swim landing up to the flight master (Gyll)
+    ["1434:27.5:77.8"] = {
+        { map = 1434, x = 27.61, y = 76.73 }, { map = 1434, x = 27.81, y = 76.75 },
+        { map = 1434, x = 28.01, y = 76.39 }, { map = 1434, x = 27.83, y = 76.74 },
+        { map = 1434, x = 28.11, y = 76.54 }, { map = 1434, x = 28.30, y = 77.04 },
+        { map = 1434, x = 27.48, y = 77.88 }, { map = 1434, x = 27.34, y = 77.88 },
+        { map = 1434, x = 27.42, y = 77.94 },
     },
     ["1455:39.1:56.2"] = { -- King Magni Bronzebeard, from Afadra Dunwall (up out of the tunnel)
         { map = 1455, x = 33.61, y = 48.55 }, { map = 1455, x = 36.99, y = 53.58 },
@@ -191,6 +225,7 @@ ns.CAVES = {
 }
 
 ns.TRANSPORTS = {
+    { a = "westfall_shore",   b = "bb_landing",   kind = "swim",    minutes = 11.5 }, -- both factions, recorded 11:20
     { a = "stormwind_harbor", b = "auberdine_sw", kind = "boat",    faction = "Alliance", minutes = 4 },
     { a = "tram_sw",          b = "tram_if",      kind = "tram",    faction = "Alliance", minutes = 2 },
     { a = "auberdine_rut",    b = "ruttheran",    kind = "boat",    faction = "Alliance", minutes = 3 },

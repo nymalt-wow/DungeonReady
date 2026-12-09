@@ -12,6 +12,7 @@ local W, H = 430, 560
 local SECTIONS = {
     { key = "ready",  title = "Ready now",                    color = C.ready },
     { key = "almost", title = "Almost - some quests need a higher level", color = C.almost },
+    { key = "extras", title = "Extras - quest chains to do on the way", color = C.almost },
     { key = "later",  title = "Later - too low level",        color = C.later, collapsed = true },
     { key = "done",   title = "Done",                         color = C.done, collapsed = true },
     { key = "high",   title = "Outgrown",                     color = C.high, collapsed = true },
@@ -217,6 +218,7 @@ local function Build()
     selText:SetWidth(W - 170)
     selText:SetWordWrap(true)
     startBtn = UI.Button(footer, "Plan my route  >", 136, 26, function()
+        ns.cdb.lastFinished = nil
         ns.Planner:Replan()
         ns.cdb.guideShown = true
         if ns.Guide then ns.Guide:Show() end
@@ -252,6 +254,8 @@ function P:Refresh()
         local a = ns.Planner.Assess(d)
         if a.main > 0 or a.pre > 0 then
             local group = ns.cdb.ignored[d.key] and "ignored" or a.status
+            -- extras have their own section (until done, or too low level)
+            if d.extra and (a.status == "ready" or a.status == "almost" or a.status == "high") then group = "extras" end
             groups[group] = groups[group] or {}
             table.insert(groups[group], { d = d, a = a })
         end
@@ -289,8 +293,11 @@ function P:Refresh()
                     c.levels:SetText(d.levels or "")
                     c.new:SetText(d.new and "NEW" or "")
                     local info
-                    if a.status == "done" then
-                        info = ("All %d dungeon quests done"):format(a.main)
+                    if d.extra and a.status ~= "done" then
+                        info = ("%d of %d quests in the chain · %d steps"):format(a.mainDone, a.main, a.steps)
+                            .. (d.reward and ("\n|cff9d9d9dReward: " .. d.reward .. "|r") or "")
+                    elseif a.status == "done" then
+                        info = ("All %d %squests done"):format(a.main, d.extra and "" or "dungeon ")
                     else
                         info = ("%s%d|r of %d dungeon quests"):format(UI.Hex(col), math.max(0, a.available), a.main - a.mainDone)
                         if a.pre > 0 then info = info .. (" · %d pre-quests"):format(a.pre) end

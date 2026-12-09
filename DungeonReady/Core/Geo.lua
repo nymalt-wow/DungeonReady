@@ -86,6 +86,34 @@ function G.ZoneAt(pos, map)
     return z
 end
 
+-- a zone of a continent by its name ("Loch Modan", "Elwynn" for Elwynn Forest)
+local byName = {}
+function G.ZoneByName(cont, name)
+    if not (cont and name and C_Map and C_Map.GetMapChildrenInfo) then return end
+    local list = byName[cont]
+    if not list then
+        list = ns.Try(C_Map.GetMapChildrenInfo, cont, 3, true) or {}
+        if #list == 0 and ns.Travel and ns.Travel.ZoneIds then
+            -- (the flight map is not the parent of the zones: ask each zone
+            -- we know for its name)
+            for _, id in ipairs(ns.Travel.ZoneIds()) do
+                local info = C_Map.GetMapInfo and ns.Try(C_Map.GetMapInfo, id)
+                if info and info.name then list[#list + 1] = { mapID = id, name = info.name } end
+            end
+        end
+        byName[cont] = list
+    end
+    local want = name:lower()
+    for _, m in ipairs(list) do
+        local n = (m.name or ""):lower()
+        if n == want then return m.mapID end
+    end
+    for _, m in ipairs(list) do
+        local n = (m.name or ""):lower()
+        if n:sub(1, #want) == want or want:sub(1, #n) == n then return m.mapID end
+    end
+end
+
 -- a world position back to map coordinates on a given map
 function G.MapPos(pos, map)
     if not (pos and map and C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return end
