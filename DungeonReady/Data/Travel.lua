@@ -57,6 +57,25 @@ ns.PORTALS = {
     ULDA = { map = 1418, x = 35.2, y = 10.3, cave = true }, -- deep in the dig cave, Badlands
 }
 
+-- Way points to places you cannot walk straight to (down in a tunnel under a
+-- city, say), in order. Key: "map:x:y" of the target, as GD.ViaKey makes it.
+-- Learned in game with /dr via, and put here for everyone.
+ns.VIAS = {
+    -- Ironforge: the tunnel under the city to the Hall of Thanes quest givers
+    ["1455:33.0:48.2"] = { -- Afadra Dunwall, from the top
+        { map = 1455, x = 44.13, y = 51.91 }, { map = 1455, x = 39.46, y = 51.67 },
+        { map = 1455, x = 38.11, y = 52.99 }, { map = 1455, x = 36.22, y = 53.22 },
+    },
+    ["1455:32.2:44.5"] = { -- Thom Filch, from the top
+        { map = 1455, x = 44.13, y = 51.93 }, { map = 1455, x = 37.09, y = 50.50 },
+        { map = 1455, x = 35.76, y = 48.46 },
+    },
+    ["1455:32.2:44.5#2"] = { -- Thom Filch, from Afadra Dunwall
+        { map = 1455, x = 33.79, y = 48.85 }, { map = 1455, x = 36.85, y = 50.61 },
+        { map = 1455, x = 35.55, y = 48.03 },
+    },
+}
+
 ns.CAVES = {
     { map = 1418, x = 44.5, y = 12.1, name = "the dig site cave by Uldaman" },          -- Badlands
     { map = 1428, x = 29.4, y = 38.3, name = "the way into Blackrock Mountain" },       -- Burning Steppes

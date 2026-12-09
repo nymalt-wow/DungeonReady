@@ -679,9 +679,189 @@ end
 ----------------------------------------------------------------------
 -- Travel legs: recomputed when the step changes or you moved a lot
 ----------------------------------------------------------------------
+-- Way points on the way to a place you cannot walk straight to: a quest
+-- giver down in a tunnel under a city, say. Set with /dr via, in order;
+-- the arrow takes you through them one by one.
+local VIA_REACH = 5    -- yards: a way point is reached (small: tunnels, floors on top of each other)
+local VIA_RESET = 500  -- yards: far from all of it again, start over
+local VIA_SHARE = 40   -- yards: ways set for one target serve others this close (the same tunnel)
+local viaStep = {}     -- [route key] = how many way points are behind you
+local viaActive = {}   -- [target key] = the route key you are following
+
+-- A target can have several ways to it, each from its own start (from the top
+-- of the city, from the quest giver next door...). Keys: "map:x:y" for the
+-- first, "map:x:y#2", "#3"... for the others. You follow the one that starts
+-- nearest to you.
+function GD.ViaKey(p) return p and p.map and p.x and ("%d:%.1f:%.1f"):format(p.map, p.x, p.y) end
+local function BaseKey(key) return key and key:match("^([^#]+)") end
+local function KeyPos(key)
+    local m, x, y = (key or ""):match("^(%d+):([%d%.]+):([%d%.]+)")
+    return m and G.Pos({ map = tonumber(m), x = tonumber(x), y = tonumber(y) })
+end
+local function RoutesOf(base, src)
+    local out = {}
+    for k, l in pairs(src or {}) do
+        if BaseKey(k) == base and #l > 0 then out[#out + 1] = { key = k, list = l } end
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
+end
+
+-- the ways to a place: its own (yours, else the built-in ones), else a
+-- neighbour's in the same tunnel
+function GD.Routes(p)
+    local base = GD.ViaKey(p)
+    if not base then return {} end
+    local db = ns.db.vias or {}
+    local mine = RoutesOf(base, db)
+    if #mine > 0 then return mine end
+    if db[base] and #db[base] == 0 then return {} end -- cleared on purpose: no borrowed way
+    local seed = RoutesOf(base, ns.VIAS)
+    if #seed > 0 then return seed end
+    local pos = G.Pos(p)
+    if not pos then return {} end
+    local bestBase, bd
+    for _, src in ipairs({ db, ns.VIAS or {} }) do
+        for k, l in pairs(src) do
+            local kp = #l > 0 and KeyPos(k)
+            local d = kp and G.Dist(kp, pos)
+            if d and d <= VIA_SHARE and (not bd or d < bd) then bestBase, bd = BaseKey(k), d end
+        end
+    end
+    if not bestBase then return {} end
+    local r = RoutesOf(bestBase, db)
+    return #r > 0 and r or RoutesOf(bestBase, ns.VIAS)
+end
+function GD.Vias(p) local r = GD.Routes(p)[1]; if r then return r.list, r.key end end
+
+local function ViaTarget(p)
+    local routes = GD.Routes(p)
+    if #routes == 0 then return end
+    local me = G.PlayerPos()
+    if not me then return end
+    local base = GD.ViaKey(p)
+    local goal = G.Pos(p)
+    -- keep following the way you are on, unless you have left it all behind
+    local route
+    for _, r in ipairs(routes) do if r.key == viaActive[base] then route = r end end
+    if route then
+        local first = G.Pos(route.list[1])
+        local n = viaStep[route.key] or 0
+        if first and goal and G.Dist(me, first) > VIA_RESET and G.Dist(me, goal) > VIA_RESET then route = nil end
+        if route and n == 0 then route = nil end -- not started: pick again below
+    end
+    if not route then
+        -- the way that starts nearest to you
+        local bd
+        for _, r in ipairs(routes) do
+            local f = G.Pos(r.list[1])
+            local d = f and G.Dist(me, f)
+            if d and (not bd or d < bd) then route, bd = r, d end
+        end
+        if not route then return end
+        viaActive[base] = route.key
+    end
+    local list, key = route.list, route.key
+    local n = viaStep[key] or 0
+    while n < #list do
+        local v = G.Pos(list[n + 1])
+        if v and G.Dist(me, v) <= VIA_REACH then n = n + 1 else break end
+    end
+    if n ~= (viaStep[key] or 0) then
+        viaStep[key] = n
+        GD.dirtyLegs = true
+        ns.RequestUpdate(0)
+    end
+    if n >= #list then return end
+    local v = list[n + 1]
+    return G.Pos(v), { map = v.map, x = v.x, y = v.y, via = true,
+        name = ("Way to %s (%d/%d)"):format(p.name or "the target", n + 1, #list) }
+end
+
+function GD.TargetPosForTest(e) return TargetPos(e) end
+function GD.ResetVias() wipe(viaStep); wipe(viaActive) end
+
+-- /dr via        save where you stand as the next way point
+-- /dr via new    start another way to the same target (from somewhere else)
+-- /dr via undo   drop the last way point     /dr via clear   drop every way
+function GD.MarkVia(arg)
+    local p = current and Where(current)
+    local base = GD.ViaKey(p)
+    if not base then ns.Print("this step has no place to find a way to.") return end
+    ns.db.vias = ns.db.vias or {}
+    ns.db.viaEdit = ns.db.viaEdit or {}
+    local name = p.name or "the target"
+    if arg == "clear" then
+        for k in pairs(ns.db.vias) do if BaseKey(k) == base then ns.db.vias[k] = nil end end
+        ns.db.vias[base] = {}
+        ns.db.viaEdit[base] = nil
+        viaActive[base] = nil
+        ns.Print("all ways to %s removed.", name)
+        GD.dirtyLegs = true; ns.RequestUpdate(0)
+        return
+    end
+    if arg == "new" then
+        local key = base
+        if ns.db.vias[base] and #ns.db.vias[base] > 0 then
+            local i = 2
+            while ns.db.vias[base .. "#" .. i] and #ns.db.vias[base .. "#" .. i] > 0 do i = i + 1 end
+            key = base .. "#" .. i
+        end
+        ns.db.vias[key] = {}
+        ns.db.viaEdit[base] = key
+        local count = 0
+        for k, l in pairs(ns.db.vias) do if BaseKey(k) == base and #l > 0 then count = count + 1 end end
+        ns.Print("way %d to %s: go to where it starts and type /dr via, then again at every turn.", count + 1, name)
+        return
+    end
+    local key = ns.db.viaEdit[base] or base
+    local list = ns.db.vias[key]
+    if not list then
+        -- a first way: start from the one this target already uses (built in,
+        -- or a neighbour's in the same tunnel, or the nearest you have set), so
+        -- yours carries on from there
+        list = {}
+        local r = GD.Routes(p)[1]
+        local src = r and r.list
+        local pp = G.Pos(p)
+        if not src and pp then
+            local bd
+            for k, l in pairs(ns.db.vias) do
+                local kp = #l > 0 and KeyPos(k)
+                local d = kp and G.Dist(kp, pp)
+                if d and d <= 250 and (not bd or d < bd) then src, bd = l, d end
+            end
+        end
+        for _, v in ipairs(src or {}) do list[#list + 1] = { map = v.map, x = v.x, y = v.y } end
+        ns.db.vias[key] = list
+    end
+    if arg == "undo" then
+        table.remove(list)
+        ns.Print("last way point to %s removed (%d left).", name, #list)
+    else
+        local me = G.PlayerPos()
+        local zone = me and G.ZoneAt(me)
+        local x, y
+        if zone then x, y = G.MapPos(me, zone) end
+        if not (x and y) then ns.Print("could not read where you are.") return end
+        list[#list + 1] = { map = zone, x = x, y = y }
+        viaStep[key] = #list -- you stand on it
+        viaActive[base] = key
+        ns.Print("way point %d to %s saved (%s %.1f, %.1f). Walk on and type /dr via again where the way turns.",
+            #list, name, G.ZoneName(zone) or "?", x, y)
+        if ns.Comm then ns.Comm.ShareNew("via", list, key) end
+    end
+    GD.dirtyLegs = true
+    ns.RequestUpdate(0)
+end
+
 function TargetPos(e)
     local p = Where(e)
-    if p then return G.Pos(p), p end
+    if p then
+        local vp, vplace = ViaTarget(p)
+        if vp then return vp, vplace end
+        return G.Pos(p), p
+    end
     if e.inside and ns.Entrance(e.dungeon) and not PL.CurrentInstance() then
         local en = ns.Entrance(e.dungeon)
         return G.Pos(en), { map = en.map, x = en.x, y = en.y, cave = en.cave, name = e.dungeon.name .. " entrance" }

@@ -20,6 +20,7 @@ ns:RegisterModule(C)
 --   D;dataVersion;mask                                   dungeon quests done
 --   L;id:state,id:state,...                              dungeon quests in the log
 --   U;name:version:day,...                               guildies known to use it (guild only)
+--   V;targetKey;map,x10,y10;map,x10,y10...               way points to a target (/dr via)
 ----------------------------------------------------------------------
 local PREFIX = "DungeonReady"
 local OLD_PREFIX = "DungeonPrep" -- the old name: only to tell old versions there is a new one
@@ -185,6 +186,10 @@ local function Counts()
         nc = nc + 1
         sum = (sum + cave * 11 + math.floor(c.x or 0) * 29 + math.floor(c.y or 0) * 41) % 999983
     end
+    for key, list in pairs(ns.db.vias or {}) do
+        nc = nc + 1
+        sum = (sum + #key * 19 + #list * 23) % 999983
+    end
     for key, p in pairs(ns.db.portals or {}) do
         nc = nc + 1
         sum = (sum + #key * 17 + math.floor(p.x or 0) * 43 + math.floor(p.y or 0) * 47) % 999983
@@ -204,7 +209,16 @@ local function PortalMsg(key, p)
     return ("E;%s;%d;%d;%d;%d"):format(key, p.map, X10(p.x), X10(p.y), cave)
 end
 
+local function ViaMsg(key, list)
+    local parts = { "V", key }
+    for _, v in ipairs(list) do parts[#parts + 1] = ("%d,%d,%d"):format(v.map, X10(v.x), X10(v.y)) end
+    return table.concat(parts, ";")
+end
+
 local function SendAllWays(chan, target)
+    for key, list in pairs(ns.db.vias or {}) do
+        if #list > 0 then Send(ViaMsg(key, list), chan, target) end
+    end
     for key, p in pairs(ns.db.portals or {}) do
         if p.map and p.x then Send(PortalMsg(key, p), chan, target) end
     end
@@ -225,7 +239,8 @@ end
 -- a pass or cave this character just learned: tell guild and group
 function C.ShareNew(kind, entry, cave)
     if not ns.db then return end
-    local msg = (kind == "pass" and PassMsg(entry)) or (kind == "portal" and PortalMsg(cave, entry)) or CaveMsg(cave, entry)
+    local msg = (kind == "pass" and PassMsg(entry)) or (kind == "portal" and PortalMsg(cave, entry))
+        or (kind == "via" and ViaMsg(cave, entry)) or CaveMsg(cave, entry)
     if ns.db.shareGuild and IsInGuild and IsInGuild() then Send(msg, "GUILD") end
     local g = GroupChannel()
     if ns.db.shareGroup and g then Send(msg, g) end
@@ -457,6 +472,23 @@ handlers.D = function(f, chan, sender)
         for i, q in ipairs(list) do if bits[i] then m.done[q] = true end end
     end
     ns.RequestUpdate(0.5)
+end
+handlers.V = function(f, chan, sender)
+    local key = f[2]
+    if not (key and key:match("^%d+:[%d%.]+:[%d%.]+$") or key and key:match("^%d+:[%d%.]+:[%d%.]+#%d+$")) then return end
+    ns.db.vias = ns.db.vias or {}
+    local old = ns.db.vias[key]
+    local list = { from = Short(sender) }
+    for i = 3, #f do
+        local m, x, y = (f[i] or ""):match("^(%d+),(%d+),(%d+)$")
+        if m then list[#list + 1] = { map = tonumber(m), x = tonumber(x) / 10, y = tonumber(y) / 10 } end
+    end
+    -- your own stay; someone else's are replaced by a longer list (more way points set)
+    if old and (not old.from or #old >= #list) then return end
+    if #list > 0 then
+        ns.db.vias[key] = list
+        if not old then NoteGot(Short(sender)) end
+    end
 end
 handlers.U = function(f, chan, sender)
     if chan ~= "GUILD" then return end

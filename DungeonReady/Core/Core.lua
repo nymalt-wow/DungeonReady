@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.2"
+ns.VERSION = "0.11.8"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -45,6 +45,8 @@ local DB_DEFAULTS = {
     passes = {},       -- learned ways between zones: { a, b, map, x, y }
     caves = {},        -- [caveMapID] = { map, x, y }: learned cave entrances
     portals = {},      -- [dungeonKey] = { map, x, y }: where you really walk into the dungeon
+    vias = {},         -- [target key(#n)] = { {map,x,y}, ... }: ways to a target (/dr via)
+    viaEdit = {},      -- [target key] = the way /dr via adds to now
     guildUsers = {},   -- [name] = { ver, seen }: guildies we have heard from with Dungeon Ready
     -- settings (Options > AddOns > Dungeon Ready)
     showMinimap = true,     -- minimap button
@@ -320,6 +322,8 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Comm.PrintGuild()
     elseif msg == "pass" then
         ns.Travel.MarkPass()
+    elseif msg == "via" or msg:match("^via ") then
+        ns.Guide.MarkVia(msg:match("^via%s+(%S+)"))
     elseif msg == "options" or msg == "config" or msg == "settings" then
         if ns.Options then ns.Options.Open() end
     elseif msg == "reset" then
@@ -335,5 +339,6 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Print("/dr options - settings (also in Options > AddOns > Dungeon Ready)")
         ns.Print("/dr pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
         ns.Print("/dr group - who in your group uses Dungeon Ready   /dr guild - who in your guild does")
+        ns.Print("/dr via - save a way point on the way to the current target (tunnels, stairs); /dr via new | undo | clear")
     end
 end
