@@ -15,6 +15,8 @@ A World of Warcraft: Forever addon that gathers every quest and pre-quest for th
 - Shares with your group and guild, silently: who still needs which quest, and the ways your addons have learned
 - Made for Alliance, works for Horde. Questie is not needed.
 
+More about the addon: **[nymalt.no/en/addons/dungeon-ready](https://nymalt.no/en/addons/dungeon-ready/)**
+
 ## Install
 
 ### The easy way: WowUp (updates by itself)
@@ -56,6 +58,8 @@ When someone in your group or guild has a newer version, Dungeon Ready tells you
 
 Hadde du Dungeon Prep fra før? Installer Dungeon Ready – innstillingene dine blir med, og den gamle skrus av. Etterpå kan du slette mappa `AddOns\DungeonPrep`.
 
+Mer om addonen på norsk: [nymalt.no/addons/dungeon-ready](https://nymalt.no/addons/dungeon-ready/)
+
 Eller bruk [WowUp](https://wowup.io): *Install from URL* → `https://github.com/nymalt-wow/DungeonReady`. Da oppdateres den av seg selv.
 
 ## Found a bug?
@@ -68,4 +72,4 @@ GPL-3.0. Quest data is built from [QuestieDB](https://github.com/Questie/Questie
 
 ---
 
-Made by [Nymalt Produksjon](https://nymalt.no).
+Made by [Nymalt Produksjon](https://nymalt.no/en/addons/) – see all our WoW addons.

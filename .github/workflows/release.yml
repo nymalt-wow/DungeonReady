@@ -53,7 +53,9 @@ jobs:
 
           Updating: extract over the old one; your settings are kept. Or use [WowUp](https://wowup.io) → *Install from URL* → \`https://github.com/nymalt-wow/DungeonReady\`.
 
-          **Norsk:** last ned zip-fila under, pakk den ut i \`_forever_\\Interface\\AddOns\`, start WoW på nytt og skriv \`/dr\`.
+          More about the addon: https://nymalt.no/en/addons/dungeon-ready/
+
+          **Norsk:** last ned zip-fila under, pakk den ut i \`_forever_\\Interface\\AddOns\`, start WoW på nytt og skriv \`/dr\`. Mer info: https://nymalt.no/addons/dungeon-ready/
 
           ## Changes
           NOTES
