@@ -19,6 +19,7 @@ ns:RegisterModule(C)
 --                                                        (cave: 0, 1 = under ground, or the cave map)
 --   D;dataVersion;mask                                   dungeon quests done
 --   L;id:state,id:state,...                              dungeon quests in the log
+--   U;name:version:day,...                               guildies known to use it (guild only)
 ----------------------------------------------------------------------
 local PREFIX = "DungeonReady"
 local OLD_PREFIX = "DungeonPrep" -- the old name: only to tell old versions there is a new one
@@ -343,7 +344,8 @@ function C.GuildUsers()
     local out = {}
     for name, u in pairs(ns.db.guildUsers or {}) do
         if roster[name] ~= nil then -- still in the guild
-            out[#out + 1] = { name = name, ver = versions[name] or u.ver, online = roster[name] }
+            out[#out + 1] = { name = name, ver = versions[name] or u.ver, online = roster[name],
+                              seen = u.seen, me = name == Me() }
         end
     end
     table.sort(out, function(a, b)
@@ -353,6 +355,38 @@ function C.GuildUsers()
     return out
 end
 C.AskRoster = AskRoster
+
+-- you count too, while you are in the guild
+local function NoteSelf()
+    if not (IsInGuild and IsInGuild() and Me()) then return end
+    ns.db.guildUsers = ns.db.guildUsers or {}
+    ns.db.guildUsers[Me()] = { ver = ns.VERSION, seen = time and time() or 0 }
+end
+
+-- the list is shared in the guild, so it grows with what everyone has seen:
+-- a guildie you never meet still shows up once someone else has met them
+local USERS_DAYS = 90 -- older than this is not passed on
+local function Day(t) return math.floor((t or 0) / 86400) end
+local function SendUsers()
+    if not (ns.db.shareGuild and IsInGuild and IsInGuild()) then return end
+    NoteSelf()
+    local today, parts, len = Day(time and time() or 0), {}, 0
+    local function flush()
+        if #parts > 0 then Send("U;" .. table.concat(parts, ","), "GUILD") end
+        parts, len = {}, 0
+    end
+    for name, u in pairs(ns.db.guildUsers or {}) do
+        local d = Day(u.seen)
+        if today - d <= USERS_DAYS and u.ver then
+            local e = ("%s:%s:%d"):format(name, u.ver, d)
+            if len + #e > 220 then flush() end
+            parts[#parts + 1] = e
+            len = len + #e + 1
+        end
+    end
+    flush()
+end
+C.SendUsers = SendUsers
 
 ----------------------------------------------------------------------
 -- Receive
@@ -424,6 +458,23 @@ handlers.D = function(f, chan, sender)
     end
     ns.RequestUpdate(0.5)
 end
+handlers.U = function(f, chan, sender)
+    if chan ~= "GUILD" then return end
+    if not next(roster) then ReadRoster() end
+    ns.db.guildUsers = ns.db.guildUsers or {}
+    local changed = false
+    for name, ver, day in (f[2] or ""):gmatch("([^:,]+):([^:,]+):(%d+)") do
+        day = tonumber(day)
+        if name ~= Me() and InGuild(name) and day then
+            local u = ns.db.guildUsers[name]
+            if not u or Day(u.seen) < day then
+                ns.db.guildUsers[name] = { ver = ver, seen = day * 86400 }
+                changed = true
+            end
+        end
+    end
+    if changed then ns.RequestUpdate(0.5) end
+end
 handlers.L = function(f, chan, sender)
     if chan == "GUILD" then return end
     local m = members[Short(sender)] or {}
@@ -475,7 +526,9 @@ function C:Init()
     -- say hello to the guild a little after login
     C_Timer.After(15, function()
         if ns.db.shareGuild and IsInGuild and IsInGuild() then
+            NoteSelf()
             Hello("GUILD")
+            C_Timer.After(20, SendUsers) -- after the hellos and their answers
             Hello("GUILD", nil, false, OLD_PREFIX) -- old versions: "there is a new one"
         end
         OnRoster()
@@ -488,9 +541,14 @@ function C.PrintGuild()
     AskRoster()
     local list, on = C.GuildUsers(), 0
     for _, u in ipairs(list) do if u.online then on = on + 1 end end
-    ns.Print("%d in your guild use Dungeon Ready, %d online now:", #list, on)
+    ns.Print("%d characters in your guild use Dungeon Ready (you included), %d online now:", #list, on)
+    local today = Day(time and time() or 0)
     for _, u in ipairs(list) do
-        ns.Print("  %s%s|r  %s", u.online and "|cff73d973" or "|cff9d9d9d", u.name, u.ver or "?")
+        local ago = today - Day(u.seen)
+        local when = u.online and "online" or (ago <= 0 and "seen today") or (ago == 1 and "seen yesterday")
+            or ("seen %d days ago"):format(ago)
+        ns.Print("  %s%s|r%s  %s  |cff9d9d9d%s|r", u.online and "|cff73d973" or "|cff9d9d9d", u.name,
+            u.me and " (you)" or "", u.ver or "?", when)
     end
 end
 

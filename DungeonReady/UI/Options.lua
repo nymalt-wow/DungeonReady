@@ -257,8 +257,8 @@ local function Build()
         if #list == 0 then
             who:SetText("Guildies with Dungeon Ready: |cff9d9d9dnone heard from yet (they show up when they log in).|r")
         else
-            who:SetText(("Guildies with Dungeon Ready: |cffe8b04a%d online|r of %d  |cff9d9d9d(/dr guild lists them all)|r\n%s")
-                :format(on, #list, table.concat(names, ",  ")))
+            who:SetText(("Characters in your guild with Dungeon Ready: |cffe8b04a%d|r, %d online now  |cff9d9d9d(/dr guild lists them all)|r\n%s")
+                :format(#list, on, table.concat(names, ",  ")))
         end
     end
     controls[#controls + 1] = function() if ns.Comm then ns.Comm.AskRoster() end; FillWho() end
