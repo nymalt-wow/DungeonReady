@@ -24,9 +24,40 @@ local HEARTH_CAST = 12
 local HEARTHSTONE = 6948
 local NEAR = 40          -- "you are there" (yards)
 
+-- How fast this character really travels: the run speed it keeps for a
+-- while (a mount, travel form, ghost wolf, aspect of the cheetah). A short
+-- burst (sprint) does not count.
+local KEEP = 10 -- seconds a speed must hold before it is believed
+local cand, candSince
+function T.NoteSpeed()
+    if not GetUnitSpeed then return end
+    if IsInInstance and IsInInstance() then cand = nil return end -- speeds are secret in there
+    if (UnitOnTaxi and UnitOnTaxi("player")) or (IsSwimming and IsSwimming())
+        or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then cand = nil return end
+    local _, run = GetUnitSpeed("player")
+    if not run or ns.Secret(run) or run <= 0 then return end
+    local now = GetTime()
+    if not cand or math.abs(run - cand) > 0.05 then cand, candSince = run, now return end
+    if now - candSince >= KEEP and run > (ns.cdb.travelSpeed or 0) then
+        ns.cdb.travelSpeed = run
+        if ns.Guide then ns.Guide.dirtyLegs = true end
+    end
+end
+
+-- yards / second you travel at: the best kept speed, else a guess by level
 local function Speed()
+    local learned = ns.cdb and ns.cdb.travelSpeed
+    if learned and learned > 0 then return learned end
     if (UnitLevel("player") or 1) >= 40 then return MOUNT end
     return RUN
+end
+T.Speed = Speed
+
+-- right now: how fast you move (standing still: how fast you usually go)
+function T.SpeedNow()
+    local cur = GetUnitSpeed and GetUnitSpeed("player")
+    if cur and not ns.Secret(cur) and cur > 0.5 then return cur end
+    return Speed()
 end
 
 ----------------------------------------------------------------------
@@ -40,6 +71,8 @@ end
 
 local STATE_CURRENT = Enum and Enum.FlightPathState and Enum.FlightPathState.Current or 0
 local STATE_REACHABLE = Enum and Enum.FlightPathState and Enum.FlightPathState.Reachable or 1
+
+local hereNode -- the flight master whose flight map is open (node ID)
 
 local function SaveNode(map, node)
     if not (node and node.nodeID and node.position) then return end
@@ -68,12 +101,54 @@ local function SeedAll()
     end
 end
 
+-- the name of the flight master at a node: learned when you open the flight
+-- map there (none in the quest data), or built in
+local NPC_NEAR = 150 -- yd: a written flight master this close to a node is its NPC
+local npcCache = {}
+local function Squash(s) return ((s or ""):lower():gsub("[^%a]", "")) end
+local function BuiltInNpc(id)
+    local f = FactionTable()[id]
+    if not f then return end
+    local me = (ns.PlayerFaction() or ""):sub(1, 1)
+    local fp, best, bestD = G.Pos(f), nil, NPC_NEAR
+    local fname = Squash(f.name)
+    local byName
+    for _, e in ipairs(ns.FLIGHT_NPCS or {}) do
+        if not e[1] or e[1] == me then
+            local ep = fp and G.Pos({ map = e[4], x = e[5], y = e[6] })
+            local d = ep and ep.cont == fp.cont and G.Dist(fp, ep)
+            if d and d < bestD then best, bestD = e[2], d end
+            local en = Squash(e[3])
+            if not byName and #en >= 4 and #fname >= 4
+                and (fname:sub(1, #en) == en or en:sub(1, #fname) == fname) then
+                byName = e[2]
+            end
+        end
+    end
+    return best or byName
+end
+
+function T.FlightNpc(id)
+    if not id then return end
+    local learned = ns.db.flightNpc and ns.db.flightNpc[id]
+    if learned then return learned end
+    if npcCache[id] == nil then npcCache[id] = BuiltInNpc(id) or false end
+    return npcCache[id] or nil
+end
+
 local function OnTaxiMap()
     local map = GetTaxiMapID and GetTaxiMapID()
     if not (map and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes) then return end
     local known, new = ns.cdb.known, 0
+    local npc = UnitName and UnitName("npc")
+    if ns.Secret(npc) then npc = nil end
     for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
         SaveNode(map, n)
+        if n.state == STATE_CURRENT then hereNode = n.nodeID end
+        if n.state == STATE_CURRENT and npc then
+            ns.db.flightNpc = ns.db.flightNpc or {}
+            ns.db.flightNpc[n.nodeID] = npc
+        end
         if n.state == STATE_CURRENT or n.state == STATE_REACHABLE then
             if not known[n.nodeID] then new = new + 1 end
             known[n.nodeID] = true
@@ -84,6 +159,68 @@ local function OnTaxiMap()
         ns.Print("learned %d flight path(s) for this character.", new)
     end
     ns.RequestUpdate(0.5)
+end
+
+----------------------------------------------------------------------
+-- Flight times: measured on every flight you take (from node -> to node),
+-- kept for all characters. Until a flight has been timed: a guess from the
+-- distance.
+----------------------------------------------------------------------
+local flight            -- { from, to, start, guess } while on a taxi
+
+function T.FlightTime(a, b)
+    if not (a and b) then return end
+    local k = a .. ">" .. b
+    return (ns.db.flightTimes and ns.db.flightTimes[k]) or (ns.FLIGHT_TIMES and ns.FLIGHT_TIMES[k])
+end
+
+local function GuessFlight(a, b)
+    local fa, fb = FactionTable()[a], FactionTable()[b]
+    local pa, pb = fa and G.Pos(fa), fb and G.Pos(fb)
+    if pa and pb then return G.Dist(pa, pb) * FLY_DETOUR / FLY end
+end
+
+-- seconds until you land (nil when not flying or not known), and where
+function T.FlightLeft()
+    if not (flight and UnitOnTaxi and UnitOnTaxi("player")) then return end
+    local total = T.FlightTime(flight.from, flight.to) or flight.guess
+    if not total then return end
+    local f = FactionTable()[flight.to]
+    return math.max(0, total - (GetTime() - flight.start)), f and f.name, not T.FlightTime(flight.from, flight.to)
+end
+
+local function OnTakeTaxi(slot)
+    if not (hereNode and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes) then return end
+    local map = GetTaxiMapID and GetTaxiMapID()
+    for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
+        if n.slotIndex == slot then
+            flight = { from = hereNode, to = n.nodeID, start = GetTime(), guess = GuessFlight(hereNode, n.nodeID) }
+            return
+        end
+    end
+end
+
+-- off the taxi: write down how long it took (only a whole flight, landed
+-- where it was going)
+local wasOnTaxi
+function T.WatchTaxi()
+    local on = UnitOnTaxi and UnitOnTaxi("player") or false
+    if on == wasOnTaxi then return end
+    wasOnTaxi = on
+    if on then
+        if flight then flight.start = GetTime() end -- the timer starts when you lift off
+        return
+    end
+    local f = flight
+    flight = nil
+    if not f then return end
+    local took = GetTime() - f.start
+    local dest = FactionTable()[f.to]
+    local me, there = G.PlayerPos(), dest and G.Pos(dest)
+    if took > 10 and me and there and G.Dist(me, there) < 150 then
+        ns.db.flightTimes = ns.db.flightTimes or {}
+        ns.db.flightTimes[f.from .. ">" .. f.to] = math.floor(took + 0.5)
+    end
 end
 
 function T.FlightInfo(id) return FactionTable()[id] end
@@ -102,6 +239,7 @@ local function KnownFlights()
             local p = G.Pos(f)
             if p then
                 p.name, p.id, p.guess = f.name, id, not learned
+                p.npc = T.FlightNpc(id)
                 out[#out + 1] = p
             end
         end
@@ -155,6 +293,20 @@ end
 ----------------------------------------------------------------------
 function T:Init()
     ns:On("TAXIMAP_OPENED", function() C_Timer.After(0.2, OnTaxiMap) end)
+    -- speed and flight timer: once a second, also with the guide closed
+    if CreateFrame then
+        local watch, acc = CreateFrame("Frame"), 0
+        watch:SetScript("OnUpdate", function(_, el)
+            acc = acc + el
+            if acc < 1 then return end
+            acc = 0
+            pcall(T.NoteSpeed)
+            pcall(T.WatchTaxi)
+        end)
+    end
+    if hooksecurefunc and TakeTaxiNode then
+        hooksecurefunc("TakeTaxiNode", function(slot) pcall(OnTakeTaxi, slot) end)
+    end
     ns:On("HEARTHSTONE_BOUND", function() C_Timer.After(0.5, SaveBindHere) end)
     ns:On("UNIT_SPELLCAST_SUCCEEDED", function(unit, _, spellID)
         if unit == "player" and spellID == 8690 then
@@ -190,6 +342,7 @@ end
 ----------------------------------------------------------------------
 local PASS_MERGE = 300 -- yards: the same pass learned again
 local CROSS_ZONE = 1.75 -- walking into another zone where no pass is known
+local LEARN_TALK = 15   -- seconds: talking to a new flight master to learn the path
 local MARK_RANGE = 600 -- yards: /dr pass belongs to a crossing this close
 local pending          -- /dr pass: { pos, at }
 local lastCross        -- the last zone crossing / cave entry: { zA, zB, cave, zone, pos, at }
@@ -495,6 +648,20 @@ function T.Route(from, to, toName)
     from.name = from.name or "your position"
     to.name = toName or to.name
     local flights = KnownFlights()
+    -- flight masters you do not have yet: walk there, talk to it, and fly on
+    -- to one you know - often much quicker than walking all the way. You can
+    -- fly from such a one, never to it.
+    if T.FlightsLearned() then
+        for id, f in pairs(FactionTable()) do
+            if not ns.cdb.known[id] then
+                local p = G.Pos(f)
+                if p and (p.cont == from.cont or p.cont == to.cont) then
+                    p.name, p.learn, p.id, p.npc = f.name, true, id, T.FlightNpc(id)
+                    flights[#flights + 1] = p
+                end
+            end
+        end
+    end
     for _, f in ipairs(flights) do f.isFlight = true; nodes[#nodes + 1] = f end
     local ports, portByKey = PortsAsNodes()
     for _, p in ipairs(ports) do nodes[#nodes + 1] = p end
@@ -563,8 +730,8 @@ function T.Route(from, to, toName)
         for _, b in ipairs(nodes) do
             if b ~= a and b.cont == a.cont then
                 out[#out + 1] = { b, WalkCost(a, b), "walk" }
-                if a.isFlight and b.isFlight then
-                    out[#out + 1] = { b, G.Dist(a, b) * FLY_DETOUR / FLY + FLY_OVERHEAD, "fly" }
+                if a.isFlight and b.isFlight and not b.learn then
+                    out[#out + 1] = { b, (T.FlightTime(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY) + FLY_OVERHEAD + (a.learn and LEARN_TALK or 0), "fly" }
                 end
             end
         end
@@ -620,7 +787,8 @@ function T.Route(from, to, toName)
     end
     for _, l in ipairs(merged) do
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
-        elseif l.kind == "fly" then l.seconds = G.Dist(l.from, l.to) * FLY_DETOUR / FLY + FLY_OVERHEAD
+        elseif l.kind == "fly" then
+            l.seconds = (T.FlightTime(l.from.id, l.to.id) or G.Dist(l.from, l.to) * FLY_DETOUR / FLY) + FLY_OVERHEAD
         elseif l.kind == "hearth" then l.seconds = HEARTH_CAST
         else l.seconds = 180 end
     end
@@ -638,7 +806,10 @@ local KIND_TEXT = {
 }
 -- one line of text per leg
 function T.LegText(l)
-    if l.kind == "walk" and l.to.isFlight then
+    if l.kind == "walk" and l.to.isFlight and l.to.learn then
+        return ("Go to the flight master in |cffffd100%s|r%s and learn the flight path  |cff9d9d9d(%s %s)|r"):format(
+            l.to.name or "?", l.to.npc and (" (" .. l.to.npc .. ")") or "", G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" and l.to.isFlight then
         return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
             l.to.name or "?", G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.isPass then
@@ -660,6 +831,8 @@ function T.LegText(l)
         return ("Go to %s  |cff9d9d9d(%s %s)|r"):format(l.to.name or "?", zone, G.Coords(l.to))
     elseif l.kind == "fly" and l.onBoard then
         return ("Flying to |cffffd100%s|r"):format(l.to.name or "?")
+    elseif l.kind == "fly" and l.from.learn then
+        return ("Learn the flight path here, then fly to |cffffd100%s|r"):format(l.to.name or "?")
     elseif l.kind == "fly" then
         return ("Fly to |cffffd100%s|r%s"):format(l.to.name or "?",
             l.to.guess and "  |cff9d9d9d(if you have this flight path)|r" or "")

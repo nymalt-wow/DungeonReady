@@ -107,6 +107,7 @@ local function Analyse(d)
     if d._analysed then return end
     d._analysed = true
     local lastOfQuest, inside = {}, {}
+    local gateOfQuest, openDos = {}, {}
     local prevStep
     for _, s in ipairs(d.steps) do
       if not ns.StepVisible(s) then
@@ -139,8 +140,20 @@ local function Analyse(d)
             s.place = place or (lastOfQuest[q] and not lastOfQuest[q].inside and lastOfQuest[q].place) or nil
         end
         -- dependencies
+        -- (objectives of one quest inside a dungeon are done side by side:
+        -- each waits only for the step before them, and the step after them
+        -- waits for all of them)
         s.deps = {}
-        if lastOfQuest[q] then table.insert(s.deps, lastOfQuest[q]) end
+        if s.inside and s.type == "do" then
+            local gate = gateOfQuest[q]
+            if gate then table.insert(s.deps, gate) end
+            openDos[q] = openDos[q] or {}
+            table.insert(openDos[q], s)
+        elseif openDos[q] then
+            for _, o in ipairs(openDos[q]) do table.insert(s.deps, o) end
+            openDos[q] = nil
+        elseif lastOfQuest[q] then table.insert(s.deps, lastOfQuest[q]) end
+        if not (s.inside and s.type == "do") then gateOfQuest[q] = s end
         if s.type == "accept" then
             for _, pre in ipairs(Q.Prereqs(q)) do
                 local turn = d._turnin and d._turnin[pre]
@@ -338,6 +351,29 @@ end
 -- Instance detection
 ----------------------------------------------------------------------
 local function Norm(s) return s and s:lower():gsub("^the ", ""):gsub("[%p%s]", "") end
+-- where a step comes inside a dungeon (low first): see the route above.
+-- Boss order per dungeon: ns.BOSS_ORDER (the last one is the end boss).
+function P.InsideRank(n)
+    if n.afterBoss then return 100 end -- found after the end boss (a vault in the last room)
+    if n.type == "accept" or n.type == "talk" then return 0 end
+    if n.type == "turnin" then return 0 end -- ready only once its kill is done: right after it
+    local text = n.text or ""
+    local counted = text:match("^%a[%a ]- %d+ ") or text:match("%d+ x ")
+    local order = ns.BOSS_ORDER and n.dungeon and ns.BOSS_ORDER[n.dungeon.key]
+    if order then
+        for i, key in ipairs(order) do
+            for _, t in ipairs(n.targets or {}) do
+                if t == key then return 2 + i end
+            end
+            -- "Kill Herod" with no target in the data: by the name
+            local boss = ns.NPCS[key]
+            if boss and boss.name and text:find(boss.name, 1, true) then return 2 + i end
+        end
+    end
+    if counted or not n.targets or #n.targets > 2 then return 1 end -- along the way (a group of mobs, a count)
+    return 2 + (order and #order or 0) - 0.5 -- a boss we have no order for: before the known end boss
+end
+
 function P.CurrentInstance()
     local inInst, kind = IsInInstance()
     if not inInst or (kind ~= "party" and kind ~= "raid") then return end
@@ -487,6 +523,13 @@ local function BuildRoute(dungeons, level)
     end
 
     local here = G.Pos and G.PlayerPos() or nil
+    if not here then
+        -- in a dungeon (no map there): you come out at its entrance, so the
+        -- trip afterwards starts from there
+        local inst = P.CurrentInstance()
+        local en = inst and ns.Entrance and ns.Entrance(inst)
+        here = en and G.Pos(en) or nil
+    end
     T.AttachNearestFlight(here, flights)
     T.PrepareEstimates(flights)
 
@@ -515,10 +558,18 @@ local function BuildRoute(dungeons, level)
         -- inside the dungeon: everything ready in there first
         local progressed = false
         if inDungeon then
-            for _, n in ipairs(nodes) do
-                if not scheduled[n] and n.inside and n.dungeon == inDungeon and Ready(n) then
-                    Push(n); count = count + 1; progressed = true
+            -- in the order you meet it: talk first, kill counts and pick-ups
+            -- along the way, a hand-in right after its kill, the end boss last
+            while true do
+                local best, bestRank
+                for _, n in ipairs(nodes) do
+                    if not scheduled[n] and n.inside and n.dungeon == inDungeon and Ready(n) then
+                        local r = P.InsideRank(n) + (n.index or 0) * 0.0001
+                        if not bestRank or r < bestRank then best, bestRank = n, r end
+                    end
                 end
+                if not best then break end
+                Push(best); count = count + 1; progressed = true
             end
         end
         if not progressed then
@@ -569,6 +620,7 @@ local function BuildRoute(dungeons, level)
     end
     table.sort(warnings, function(a, b) return (a.level or 999) < (b.level or 999) end)
     route = P.Improve(route, here, canon, inSet, flights)
+    route = P.HereFirst(route, here, canon, inSet)
     return route, warnings, doneBefore
 end
 
@@ -579,6 +631,43 @@ end
 -- needs. A whole dungeon run (enter + everything inside) moves as one
 -- block. The hearthstone may be used once, where it saves the most.
 ----------------------------------------------------------------------
+-- What you can do where you stand (a quest giver right next to you) comes
+-- first, even when the shortest trip would come back here later: nobody
+-- walks past an NPC they could hand in to now.
+local HERE = 80 -- yards on foot
+function P.HereFirst(route, here, canon, inSet)
+    if not here then return route end
+    local before, front, dist = {}, {}, {}
+    local Walk = ns.Guide and ns.Guide.WalkDist
+    for _, n in ipairs(route) do
+        local d = n._pos and (Walk and Walk(here, n._pos) or G.Dist(here, n._pos))
+        dist[n] = d
+        local near = d and not n.inside and n.type ~= "enter" and d < HERE
+        local free = near
+        if near then
+            -- only when nothing it needs comes later in the trip
+            for _, dep in ipairs(n.deps or {}) do
+                local c = canon[dep] or dep
+                if inSet[c] and not P.EntryDone(c) and not before[c] then free = false break end
+            end
+        end
+        if free then front[#front + 1] = n; before[n] = true end
+    end
+    if #front == 0 then return route end
+    -- nearest first (a step and what it needs keep their order: same place)
+    local pos = {}
+    for i, n in ipairs(front) do pos[n] = i end
+    table.sort(front, function(a, b)
+        local da, db = dist[a] or 0, dist[b] or 0
+        if math.abs(da - db) < 5 then return pos[a] < pos[b] end
+        return da < db
+    end)
+    local out = {}
+    for _, n in ipairs(front) do out[#out + 1] = n end
+    for _, n in ipairs(route) do if not before[n] then out[#out + 1] = n end end
+    return out
+end
+
 local MAX_EVALS = 8000
 
 function P.Improve(route, here, canon, inSet, flights)

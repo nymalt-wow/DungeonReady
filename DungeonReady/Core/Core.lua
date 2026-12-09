@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.14"
+ns.VERSION = "0.11.31"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -47,6 +47,8 @@ local DB_DEFAULTS = {
     portals = {},      -- [dungeonKey] = { map, x, y }: where you really walk into the dungeon
     vias = {},         -- [target key(#n)] = { {map,x,y}, ... }: ways to a target (/dr via)
     viaEdit = {},      -- [target key] = the way /dr via adds to now
+    flightNpc = {},    -- [nodeID] = name of the flight master there
+    flightTimes = {},  -- ["from>to" nodeIDs] = seconds the flight took
     guildUsers = {},   -- [name] = { ver, seen }: guildies we have heard from with Dungeon Ready
     -- settings (Options > AddOns > Dungeon Ready)
     showMinimap = true,     -- minimap button
@@ -199,6 +201,15 @@ ns:On("ADDON_LOADED", function(name)
         DungeonReadyCharDB.guideShown, DungeonReadyCharDB.pickerShown = false, false
     end
     ns.BuildData()
+    -- ways you made that are now built in (same target, ending at the same
+    -- spot): the built-in one is used, with any fixes made to it
+    for k, l in pairs(DungeonReadyDB.vias or {}) do
+        local seed = ns.VIAS and ns.VIAS[k]
+        local a, b = l[#l], seed and seed[#seed]
+        if a and b and a.map == b.map and math.abs(a.x - b.x) < 0.2 and math.abs(a.y - b.y) < 0.2 then
+            DungeonReadyDB.vias[k] = nil
+        end
+    end
     TurnOffOld()
     if moved then
         C_Timer.After(6, function() ns.Print("Dungeon Prep is now |cffe8b04aDungeon Ready|r - your settings came along. The command is now |cffe8b04a/dr|r.") end)
@@ -223,6 +234,7 @@ ns:On("PLAYER_LOGOUT", function() ns.loggingOut = true end)
 ----------------------------------------------------------------------
 ns.dungeons, ns.dungeonOrder = {}, {}
 function ns.BuildData()
+    if ns.AddExtraSteps then ns.AddExtraSteps() end
     for _, d in ipairs(ns.DUNGEON_LIST or {}) do
         local nth = {}
         for i, s in ipairs(d.steps) do

@@ -90,7 +90,31 @@ function A.Update()
     local bearing = math.atan2(-east, north)
     local rel = bearing - facing
     frame.tex:SetRotation(rel + math.pi) -- the art points down
-    frame.dist:SetText(d >= 1000 and ("%.1f km"):format(d / 1000) or ("%d yd"):format(d))
+    frame.dist:SetText(A.DistText(d))
+end
+
+local function Clock(sec)
+    sec = math.floor(sec + 0.5)
+    if sec >= 3600 then return ("%d:%02d:%02d"):format(sec / 3600, (sec % 3600) / 60, sec % 60) end
+    return ("%d:%02d"):format(sec / 60, sec % 60)
+end
+A.Clock = Clock
+
+-- "1.4 km  ~2:05": the time at the speed you go (on a mount, in travel
+-- form...); in the air: when you land
+function A.DistText(d)
+    local text = d >= 1000 and ("%.1f km"):format(d / 1000) or ("%d yd"):format(d)
+    local T = ns.Travel
+    local left, where, guess = T.FlightLeft()
+    if left then
+        local when = (guess and left < 5) and "landing soon" or ("lands in " .. (guess and "~" or "") .. Clock(left))
+        return ("%s  |cff9d9d9d·|r  |cffffd100%s|r"):format(text, when)
+    end
+    local sp = T.SpeedNow()
+    if sp and sp > 0 and d >= 30 then
+        text = text .. ("  |cff9d9d9d~%s|r"):format(Clock(d / sp))
+    end
+    return text
 end
 
 -- called by the waypoint code: where the guide sends you now

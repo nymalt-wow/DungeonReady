@@ -31,8 +31,12 @@ local function StepParts(e)
         return ("Accept %s%s|r"):format(UI.Hex(C.goldL), title or "?"),
             (e.text or (npcName and ("from " .. npcName)) or "") .. (note and ("\n|cffffb84d! " .. note.text .. "|r") or "")
     elseif e.type == "turnin" then
-        return ("Turn in %s%s|r"):format(UI.Hex(C.goldL), title or "?"),
-            e.text or (npcName and ("to " .. npcName)) or ""
+        local sub = e.text or (npcName and ("to " .. npcName)) or ""
+        if e.inside then
+            -- the quest giver is only in the dungeon: walk out and it is a second run
+            sub = sub .. "\n|cffffb84d! Hand it in before you leave - " .. (npcName or "the quest giver") .. " is only in here.|r"
+        end
+        return ("Turn in %s%s|r"):format(UI.Hex(C.goldL), title or "?"), sub
     elseif e.type == "talk" then
         return ("Talk to %s%s|r"):format(UI.Hex(C.goldL), npcName or "?"), e.text or title or ""
     else
@@ -48,6 +52,30 @@ local function StepParts(e)
 end
 
 local TargetPos, Progress -- defined below
+
+-- one line of the "Also in here" list: what to do, and how far you are
+-- ("Pick up Dwarven Heirloom" .. "3/8"; "Talk to Ghostly Attendant - accept ...")
+local function InsideLine(e)
+    local title = e.quest and e.quest > 0 and ns.QuestTitle(e.quest, e.dungeon) or "?"
+    local npc = e.npcKey and ns.NPCS[e.npcKey]
+    local gold = UI.Hex(C.goldL)
+    if e.type == "accept" then
+        if e.from and not npc then
+            return ("Click %s%s|r: accept %s  |cffffb84d(before you leave)|r"):format(gold, e.from, title), ""
+        end
+        return npc and ("Talk to %s%s|r: accept %s"):format(gold, npc.name, title) or ("Accept %s%s|r"):format(gold, title), ""
+    elseif e.type == "turnin" then
+        return (npc and ("Back to %s%s|r: turn in %s"):format(gold, npc.name, title) or ("Turn in %s%s|r"):format(gold, title))
+            .. "  |cffffb84d(before you leave)|r", ""
+    end
+    local what = (e.text or title):match("^(.-)%s+%-%s") or e.text or title
+    local prog, done = Progress(e)
+    local count = prog and prog:match("(%d+%s*/%s*%d+)")
+    if count then what = what:gsub(" %d+ x ", " ", 1):gsub("^(%a+) %d+ ", "%1 ", 1) end -- the count is on the right
+    if done then return ("|cff73d973%s|r"):format(what), "|cff73d973done|r" end
+    return what, count and count:gsub("%s", "") or "dungeon"
+end
+GD.InsideLine = InsideLine
 
 local function Where(e)
     if e.trade then return nil end -- bought: no place to go to
@@ -98,7 +126,8 @@ local function OnTheWay(e, target)
             -- ready to turn in, and the NPC is right here: hand it in now
             local w = Where(n)
             local p = w and G.Pos(w)
-            local d = p and p.cont == me.cont and G.Dist(me, p)
+            -- (on foot: a quest giver a level up or down in a tunnel is not "here")
+            local d = p and p.cont == me.cont and GD.WalkDist(me, w)
             if d and d <= WAY_NEAR then
                 seen[n.uid] = true
                 out[#out + 1] = { e = n, d = d, turnin = true }
@@ -240,6 +269,20 @@ local function Build()
     tb:SetScript("OnLeave", function(self) self.face:SetVertexColor(0.85, 0.85, 0.85); GameTooltip:Hide() end)
     tb:Hide()
     frame.targetBtn = tb
+    -- while you drag the guide, the button (not anchored to it, see
+    -- UpdateTargetButton) follows every frame instead of jumping on release
+    local follow = CreateFrame("Frame")
+    follow:Hide()
+    follow:SetScript("OnUpdate", function()
+        if InCombatLockdown() then return end
+        local left, top = frame:GetLeft(), frame:GetTop()
+        if left and top then
+            tb:ClearAllPoints()
+            tb:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left + 12, top - (frame.targetY or TOP))
+        end
+    end)
+    frame:HookScript("OnDragStart", function() follow:Show() end)
+    frame:HookScript("OnDragStop", function() follow:Hide(); GD:UpdateTargetButton() end)
 
     local b2 = UI.Button(btns, "Waypoint", 78, 20, function() GD:SetWaypoint(true) end)
     b2.tip = "Point the Dungeon Ready arrow at the next place to go"
@@ -367,6 +410,7 @@ end
 function GD:Layout()
     if not frame then return end
     local e, idx = PL.Current()
+    local leaving -- the dungeon you are still in, when all of it is done
     current = e
     GD.NoteCurrent(e)
     local done, total = PL.Progress()
@@ -381,7 +425,9 @@ function GD:Layout()
     frame.title:SetText(#names > 0 and table.concat(names, " + ") or "Dungeon Ready")
     if active then
         frame.dIcon:SetTexture(active.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-        local what = e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
+        local inst = PL.CurrentInstance()
+        local what = e and inst and e.type ~= "enter" and not e.inside and "Leaving the dungeon"
+            or e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
             or (e and e.phase == PL.AFTER and "Turning in") or "Collecting quests"
         frame.banner:SetText(("%s for %s%s|r  |cff9d9d9d(lvl %s)|r"):format(what, UI.Hex(C.goldL), active.name, active.levels or "?"))
     else
@@ -433,11 +479,22 @@ function GD:Layout()
         local kind = e.type == "enter" and "enter" or e.type
         UI.SetIcon(cur.icon, kind)
         local title, sub = StepParts(e)
+        -- still in a dungeon with nothing left to do in there: first get out
+        local inst = PL.CurrentInstance()
+        leaving = inst and not (e.inside and e.dungeon == inst) and e.type ~= "enter" and inst or nil
+        if leaving then
+            UI.SetIcon(cur.icon, "enter")
+            local nextTitle = title
+            title = ("Leave %s%s|r"):format(UI.Hex(C.goldL), leaving.name)
+            sub = "Everything in here is done. Walk out the way you came in - the guide picks up at the entrance, nearest first.\n|cff9d9d9dThen:|r " .. nextTitle
+        end
         cur.title:SetText(title)
         cur.sub:SetText(sub or "")
         local p = Where(e)
         local tag = (#sel > 1 and e.dungeon) and ("|cff9d9d9d[" .. e.dungeon.name .. "]|r  ") or ""
-        if e.trade then
+        if leaving then
+            cur.where:SetText(tag .. "Inside the dungeon")
+        elseif e.trade then
             cur.where:SetText(tag .. "Any city: auction house, or a friend")
         elseif p then
             cur.where:SetText(tag .. ("%s  %s"):format(G.ZoneName(p.map), G.Coords(p)))
@@ -582,7 +639,10 @@ function GD:Layout()
             Place(frame.travelHead, y)
             frame.travelHead:Show()
             local total = 0
-            for _, l in ipairs(legs) do total = total + l.seconds end
+            for _, l in ipairs(legs) do
+                if l.onBoard then l.seconds = T.FlightLeft() or l.seconds end -- in the air: what is left
+                total = total + l.seconds
+            end
             frame.travelHead:SetText(("Getting there  |cff9d9d9d~%s|r"):format(T.Duration(total)))
             frame.travelLine:ClearAllPoints()
             frame.travelLine:SetPoint("TOPLEFT", 12, -(y + 14))
@@ -610,12 +670,16 @@ function GD:Layout()
             -- nothing to travel: inside the dungeon
         end
 
-        -- next steps
+        -- next steps; inside the dungeon: everything else to do in here,
+        -- all at once (you meet it in the order the dungeon has, not ours)
+        local here = PL.CurrentInstance()
+        local inHere = here and e.dungeon == here
+        frame.nextHead:SetText(inHere and "Also in here" or "Up next")
         local shown = 0
-        for i = idx + 1, #PL.route do
-            if shown >= (ns.db.upNext or 4) then break end
+        for i = (leaving and idx or idx + 1), #PL.route do
+            if shown >= (inHere and 8 or (ns.db.upNext or 4)) then break end
             local n = PL.route[i]
-            if not PL.EntryDone(n) then
+            if not PL.EntryDone(n) and (not inHere or (n.inside and n.dungeon == here)) then
                 if shown == 0 then
                     Place(frame.nextHead, y)
                     frame.nextHead:Show()
@@ -629,9 +693,11 @@ function GD:Layout()
                 local r = Row(nextRows, frame, shown, 12)
                 UI.SetIcon(r.icon, n.type == "enter" and "enter" or n.type)
                 local t = StepParts(n)
+                local right
+                if inHere then t, right = InsideLine(n) end
                 r.text:SetText(t)
                 local np = Where(n)
-                r.right:SetText(np and G.ZoneName(np.map) or (n.inside and "dungeon" or ""))
+                r.right:SetText(right or (np and G.ZoneName(np.map)) or (n.inside and "dungeon" or ""))
                 local h = math.max(16, r.text:GetStringHeight())
                 r:SetHeight(h)
                 Place(r, y)
@@ -735,11 +801,206 @@ function GD.Routes(p)
 end
 function GD.Vias(p) local r = GD.Routes(p)[1]; if r then return r.list, r.key end end
 
+-- how far you really walk from a spot to a target: along its way points
+-- when it has them (a tunnel under a city: close on the map can be a level
+-- above or below you), else straight
+function GD.WalkDist(from, p)
+    local straight = G.Dist(from, G.Pos(p) or {})
+    local _, viaNet = GD.NetPath(from, G.Pos(p))
+    if viaNet then return viaNet end
+    local best
+    for _, r in ipairs(GD.Routes(p)) do
+        local pts = {}
+        for _, v in ipairs(r.list or {}) do pts[#pts + 1] = G.Pos(v) end
+        if #pts > 0 then
+            local tail = G.Dist(pts[#pts], G.Pos(p) or {})
+            -- from the start, or joining half way when you stand on the way
+            for i = #pts, 1, -1 do
+                local d = G.Dist(from, pts[i])
+                if i == 1 or d <= VIA_JOIN then
+                    local c = d + tail
+                    for k = i, #pts - 1 do c = c + G.Dist(pts[k], pts[k + 1]) end
+                    if not best or c < best then best = c end
+                end
+            end
+        end
+    end
+    return best or straight
+end
+
+----------------------------------------------------------------------
+-- The way points of all targets as one net of paths you can walk both
+-- ways: standing on any of them (coming out of a dungeon, say), the arrow
+-- follows them to whichever target, also one that has no way of its own
+-- from there. Close on the map is not close on foot in a tunnel under a
+-- city: a quest giver a level up is reached by the way the ways go.
+----------------------------------------------------------------------
+local NET_ON = 15     -- yards: this close to a path, you are on it
+local NET_LINK = 12   -- yards: points (and targets) this close are one place
+local function WayNet()
+    local db, seed = ns.db.vias or {}, ns.VIAS or {}
+    local keys = {}
+    for k in pairs(seed) do keys[k] = true end
+    for k in pairs(db) do keys[k] = true end
+    local nodes, edges = {}, {}
+    local rid, starts, inFrom = 0, {}, {}
+    local function Node(v, kind)
+        local pos = G.Pos(v)
+        if not pos then return end
+        nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y }, kind = kind, route = rid }
+        return #nodes
+    end
+    local function Edge(a, b, both)
+        if not (a and b) or a == b then return end
+        edges[#edges + 1] = { a, b, G.Dist(nodes[a].pos, nodes[b].pos), both }
+    end
+    for k in pairs(keys) do
+        local list = db[k]
+        if list == nil then list = seed[k] end
+        if list and #list > 0 then
+            rid = rid + 1
+            starts[rid] = BaseKey(k)
+            local prev
+            for j, v in ipairs(list) do
+                local i = Node(v, j == 1 and "start" or "mid"); Edge(prev, i); prev = i
+            end
+            local m, x, y = (BaseKey(k) or ""):match("^(%d+):([%d%.]+):([%d%.]+)")
+            if m then Edge(prev, Node({ map = tonumber(m), x = tonumber(x), y = tonumber(y) }, "goal")) end
+        end
+    end
+    -- a way in from outside: a start that is not at another way's target
+    -- (the top of a tunnel, not a quest giver half way down it)
+    for _, n in ipairs(nodes) do
+        if n.kind == "start" then
+            n.entry = true
+            for _, o in ipairs(nodes) do
+                if o.kind == "goal" and G.Dist(n.pos, o.pos) <= NET_LINK then n.entry = false break end
+            end
+            if n.entry then inFrom[starts[n.route]] = true end
+        end
+    end
+    for a = 1, #nodes do
+        for b = a + 1, #nodes do
+            if G.Dist(nodes[a].pos, nodes[b].pos) <= NET_LINK then Edge(a, b, true) end
+        end
+    end
+    return nodes, edges, inFrom -- inFrom[target key]: it has a way in from outside
+end
+
+-- the way through the net from you to the goal: list of points, and how far
+local function NetPath(me, goal)
+    if not (me and goal) then return end
+    local nodes, edges = WayNet()
+    if #nodes == 0 then return end
+    -- a way is made in one direction: walked backwards it may be a drop you
+    -- cannot climb, so that costs ten times as much (used when it is all
+    -- there is, like the bridge out of the dungeon)
+    local BACK = 10
+    local adj = {}
+    local function Link(a, b, c, back)
+        adj[a] = adj[a] or {}; adj[a][#adj[a] + 1] = { b, c, c }
+        adj[b] = adj[b] or {}; adj[b][#adj[b] + 1] = { a, c * (back or 1), c }
+    end
+    for _, e in ipairs(edges) do Link(e[1], e[2], e[3], not e[4] and BACK or 1) end
+    local START, GOAL = 0, -1
+    -- you: on a path when you stand by a stretch of it
+    local on = false
+    for _, e in ipairs(edges) do
+        local A, B = nodes[e[1]].pos, nodes[e[2]].pos
+        if A.cont == me.cont and B.cont == me.cont then
+            local ax, ay, bx, by = A.wx, A.wy, B.wx, B.wy
+            local dx, dy = bx - ax, by - ay
+            local L2 = dx * dx + dy * dy
+            local t = L2 > 0 and math.max(0, math.min(1, ((me.wx - ax) * dx + (me.wy - ay) * dy) / L2)) or 0
+            local px, py = ax + t * dx, ay + t * dy
+            local off = math.sqrt((me.wx - px) ^ 2 + (me.wy - py) ^ 2)
+            if off <= NET_ON then
+                on = true
+                -- back toward the start of a one-way stretch costs more too
+                adj[START] = adj[START] or {}
+                local toA, toB = off + t * e[3], off + (1 - t) * e[3]
+                table.insert(adj[START], { e[1], off + t * e[3] * (e[4] and 1 or BACK), toA })
+                table.insert(adj[START], { e[2], toB, toB })
+            end
+        end
+    end
+    if not on then return end
+    local reach = false
+    for i, n in ipairs(nodes) do
+        local d = G.Dist(n.pos, goal)
+        if d <= NET_LINK then Link(i, GOAL, d); reach = true end
+    end
+    if not reach then return end
+    -- Dijkstra (a few dozen points)
+    local dist, real, prev, done = { [START] = 0 }, { [START] = 0 }, {}, {}
+    while true do
+        local u, best
+        for k, d in pairs(dist) do if not done[k] and (not best or d < best) then u, best = k, d end end
+        if not u or u == GOAL then break end
+        done[u] = true
+        for _, l in ipairs(adj[u] or {}) do
+            local v, c, len = l[1], l[2], l[3]
+            if not done[v] and (not dist[v] or best + c < dist[v]) then
+                dist[v], real[v], prev[v] = best + c, real[u] + len, u
+            end
+        end
+    end
+    if not dist[GOAL] then return end
+    local path, k = {}, prev[GOAL]
+    while k and k ~= START do table.insert(path, 1, nodes[k]); k = prev[k] end
+    return path, real[GOAL]
+end
+GD.NetPath = NetPath
+
+-- off the net (back from a hearthstone or the graveyard): the way in that
+-- gets you there soonest, and the first point to walk to
+local function NetEntry(me, goal)
+    local nodes = WayNet()
+    local best, bestCost
+    for _, n in ipairs(nodes) do
+        if n.entry and n.pos.cont == me.cont then
+            local _, d = NetPath(n.pos, goal)
+            if d then
+                local c = G.Dist(me, n.pos) + d
+                if not bestCost or c < bestCost then best, bestCost = n, c end
+            end
+        end
+    end
+    return best, bestCost
+end
+GD.NetEntry = NetEntry
+
 local function ViaTarget(p)
     local routes = GD.Routes(p)
-    if #routes == 0 then return end
     local me = G.PlayerPos()
     if not me then return end
+    -- on the net of ways already: follow it, whatever way it was made for
+    local goalPos = G.Pos(p)
+    local path = goalPos and G.Dist(me, goalPos) > VIA_REACH and NetPath(me, goalPos)
+    if path then
+        for i, n in ipairs(path) do
+            if G.Dist(me, n.pos) > VIA_REACH then
+                return n.pos, { map = n.v.map, x = n.v.x, y = n.v.y, via = true,
+                    name = ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path) }
+            end
+        end
+        return -- at the last point: the target itself
+    end
+    if #routes == 0 then return end
+    -- not on the net: in by the nearest way in (not down to where one of
+    -- the ways starts deep inside), or straight when that is no detour
+    -- (only for a target down in there: one with a way in from outside; a
+    -- target that only has a way out to it - the king - is walked to straight)
+    local _, _, inFrom = WayNet()
+    local down = false
+    for _, r in ipairs(routes) do if inFrom[BaseKey(r.key)] then down = true end end
+    if goalPos and down then
+        local entry, cost = NetEntry(me, goalPos)
+        if entry and cost < G.Dist(me, goalPos) * 3 then
+            return entry.pos, { map = entry.v.map, x = entry.v.x, y = entry.v.y, via = true,
+                name = ("Way to %s (the way in)"):format(p.name or "the target") }
+        end
+    end
     local base = GD.ViaKey(p)
     local goal = G.Pos(p)
     -- keep following the way you are on, unless you have left it all behind
@@ -751,6 +1012,7 @@ local function ViaTarget(p)
         if first and goal and G.Dist(me, first) > VIA_RESET and G.Dist(me, goal) > VIA_RESET then route = nil end
         if route and n == 0 then route = nil end -- not started: pick again below
     end
+    if not down then return end -- off the net, and no way in from outside: straight
     if not route then
         -- the way that starts nearest to you...
         local bd
@@ -1019,7 +1281,10 @@ function GD:Tick()
     -- zone): the arrow and its text follow
     local l1 = legs and legs[1] and legs[1].to
     local me2 = G.PlayerPos()
-    local legKey = l1 and (("%s:%.1f:%.1f:%s"):format(tostring(l1.map), l1.x or 0, l1.y or 0, tostring(G.ZoneOf(me2 and me2.map)))) or nil
+    -- (on board or not is part of it: the arrow leaves the flight master the
+    -- moment you take off)
+    local legKey = l1 and (("%s:%.1f:%.1f:%s:%s"):format(tostring(l1.map), l1.x or 0, l1.y or 0,
+        tostring(G.ZoneOf(me2 and me2.map)), tostring(GD.wasOnTaxi))) or nil
     if legs and before ~= #legs then GD:Layout(); GD:SetWaypoint(false)
     elseif legKey ~= GD.legKey and not (current and current.spots) then GD:Layout(); GD:SetWaypoint(false) end
     GD.legKey = legKey
@@ -1159,7 +1424,12 @@ function GD:SetWaypoint(announce)
     end
     local name = p.name or "Dungeon Ready"
     local radius
-    if p.isPass then
+    if p.isFlight then
+        -- the flight master, by place and (once seen) by name
+        local short = (p.name or "?"):match("^([^,]+)") or p.name
+        name = (p.learn and "Learn flight path: " or "Flight master: ") .. short
+            .. (p.npc and (" (" .. p.npc .. ")") or "")
+    elseif p.isPass then
         -- a pass or a cave mouth is an area, not a point: "there" from further away
         local into, out = pl and pl.into, pl and pl.out
         if not into then
