@@ -342,6 +342,38 @@ end
 ----------------------------------------------------------------------
 local PASS_MERGE = 300 -- yards: the same pass learned again
 local CROSS_ZONE = 1.75 -- walking into another zone where no pass is known
+local NOT_NEXT = 10     -- walking straight to a zone that is not next to yours
+
+-- which zones share a border you can walk over (uiMap IDs). Two zones of
+-- this list that are not neighbours: the way goes through the ones between
+-- (Ironforge to the Wetlands is Dun Morogh, Loch Modan, then Dun Algaz),
+-- not over the mountains. Zones not in the list: any border counts.
+local NEXT = {
+    -- Eastern Kingdoms
+    { 1455, 1426 }, { 1426, 1432 }, { 1432, 1437 }, { 1432, 1418 }, { 1437, 1417 },
+    { 1417, 1424 }, { 1417, 1425 }, { 1424, 1425 }, { 1424, 1416 }, { 1424, 1421 },
+    { 1424, 1422 }, { 1416, 1422 }, { 1421, 1420 }, { 1420, 1422 }, { 1422, 1423 },
+    { 1418, 1427 }, { 1427, 1428 }, { 1428, 1433 }, { 1433, 1429 }, { 1433, 1431 },
+    { 1433, 1435 }, { 1429, 1453 }, { 1429, 1431 }, { 1429, 1436 }, { 1436, 1431 },
+    { 1431, 1434 }, { 1431, 1430 }, { 1430, 1435 }, { 1435, 1419 }, { 1420, 1458 },
+    -- Kalimdor
+    { 1439, 1440 }, { 1440, 1442 }, { 1440, 1413 }, { 1440, 1448 }, { 1440, 1447 },
+    { 1448, 1452 }, { 1448, 1450 }, { 1452, 1450 }, { 1442, 1413 }, { 1442, 1443 },
+    { 1443, 1444 }, { 1444, 1441 }, { 1413, 1411 }, { 1413, 1412 }, { 1413, 1445 },
+    { 1413, 1441 }, { 1441, 1446 }, { 1446, 1449 }, { 1449, 1451 }, { 1411, 1454 },
+    { 1412, 1456 }, { 1438, 1457 },
+}
+local nextOf, listed = {}, {}
+for _, p in ipairs(NEXT) do
+    local a, b = p[1], p[2]
+    nextOf[a .. ":" .. b], nextOf[b .. ":" .. a] = true, true
+    listed[a], listed[b] = true, true
+end
+-- true: neighbours; false: both known, not neighbours; nil: not known
+function T.Neighbours(a, b)
+    if not (listed[a] and listed[b]) then return nil end
+    return nextOf[a .. ":" .. b] or false
+end
 local LEARN_TALK = 15   -- seconds: talking to a new flight master to learn the path
 local MARK_RANGE = 600 -- yards: /dr pass belongs to a crossing this close
 local pending          -- /dr pass: { pos, at }
@@ -705,8 +737,20 @@ function T.Route(from, to, toName)
         local b1, b2 = Zones(b)
         if not (a1 and b1) then return c end
         if a1 == b1 or a1 == b2 or (a2 and (a2 == b1 or a2 == b2)) then return c end
-        if passPairs[a1] or passPairs[b1] then return c * 4 end -- over the border, not through a pass
-        return c * CROSS_ZONE -- borders are often mountains: rather fly to the zone itself
+        -- (a pass belongs to both its zones: any pair of them counts)
+        local best
+        for _, za in ipairs({ a1, a2 }) do
+            for _, zb in ipairs({ b1, b2 }) do
+                if za and zb then
+                    local near, f = T.Neighbours(za, zb), CROSS_ZONE
+                    if near == false then f = NOT_NEXT -- others between them: go through those
+                    elseif passPairs[PairKey(za, zb)] then f = 4 -- over the border, not through the pass
+                    elseif near == nil and (passPairs[za] or passPairs[zb]) then f = 4 end
+                    if not best or f < best then best = f end
+                end
+            end
+        end
+        return c * best -- borders are often mountains: rather fly to the zone itself
     end
 
     -- extra edges: transports and hearth
