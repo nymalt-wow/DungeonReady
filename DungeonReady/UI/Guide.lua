@@ -685,6 +685,7 @@ end
 local VIA_REACH = 5    -- yards: a way point is reached (small: tunnels, floors on top of each other)
 local VIA_RESET = 500  -- yards: far from all of it again, start over
 local VIA_SHARE = 40   -- yards: ways set for one target serve others this close (the same tunnel)
+local VIA_JOIN = 12    -- yards: standing this close to a point half way along, you join the way there
 local viaStep = {}     -- [route key] = how many way points are behind you
 local viaActive = {}   -- [target key] = the route key you are following
 
@@ -751,7 +752,7 @@ local function ViaTarget(p)
         if route and n == 0 then route = nil end -- not started: pick again below
     end
     if not route then
-        -- the way that starts nearest to you
+        -- the way that starts nearest to you...
         local bd
         for _, r in ipairs(routes) do
             local f = G.Pos(r.list[1])
@@ -759,6 +760,20 @@ local function ViaTarget(p)
             if d and (not bd or d < bd) then route, bd = r, d end
         end
         if not route then return end
+        -- ...unless you stand right at a point further along one: join it there
+        -- (coming from the quest giver half way down, say)
+        local jd, jr, ji
+        for _, r in ipairs(routes) do
+            for i = 2, #r.list do
+                local v = G.Pos(r.list[i])
+                local d = v and G.Dist(me, v)
+                if d and d <= VIA_JOIN and d < bd and (not jd or d < jd) then jd, jr, ji = d, r, i end
+            end
+        end
+        if jr then
+            route = jr
+            viaStep[jr.key] = ji - 1
+        end
         viaActive[base] = route.key
     end
     local list, key = route.list, route.key
