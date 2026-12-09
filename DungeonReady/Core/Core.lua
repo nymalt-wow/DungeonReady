@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.9"
+ns.VERSION = "0.11.12"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -74,6 +74,7 @@ local DB_DEFAULTS = {
     shareGuild = true,      -- share learned ways with your guild (and hear about new versions)
     shareNotify = true,     -- a chat line when others gave you new ways
     updatePopup = true,     -- a window with the download link when a newer version is out
+    miniPinEdge = false,    -- far targets as a small mark on the rim of the minimap
 }
 local CHAR_DEFAULTS = {
     known = {},        -- [nodeID] = true: flight paths this character has
@@ -320,6 +321,8 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Comm.PrintGroup()
     elseif msg == "guild" then
         ns.Comm.PrintGuild()
+    elseif msg == "pin" then
+        ns.Arrow.DebugPin()
     elseif msg == "pass" then
         ns.Travel.MarkPass()
     elseif msg == "via" or msg:match("^via ") then

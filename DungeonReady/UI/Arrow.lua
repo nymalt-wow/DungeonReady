@@ -138,6 +138,25 @@ local mapPin, miniPin
 local OUTDOOR = { 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 } -- minimap width in yards per zoom
 local INDOOR = { 300, 240, 180, 120, 80, 50 }
 
+-- Is the minimap showing the indoor scale? IsIndoors() does not say (in
+-- Ironforge it answers "outdoors" while the minimap uses the indoor scale).
+-- The minimap keeps one zoom setting for outdoors and one for indoors: nudge
+-- the zoom and see which of the two follows - the way HereBeDragons does it.
+local minimapIndoors = false
+local checking = false -- our own zoom nudge fires the zoom event too: not again then
+local function CheckMinimapIndoors()
+    if checking or not (Minimap and Minimap.GetZoom and Minimap.SetZoom and GetCVar) then return end
+    checking = true
+    local zoom = Minimap:GetZoom()
+    if GetCVar("minimapZoom") == GetCVar("minimapInsideZoom") then
+        Minimap:SetZoom(zoom < 2 and zoom + 1 or zoom - 1)
+    end
+    minimapIndoors = tonumber(GetCVar("minimapZoom")) ~= Minimap:GetZoom()
+    Minimap:SetZoom(zoom)
+    checking = false
+end
+A.CheckMinimapIndoors = CheckMinimapIndoors
+
 local function MakePin(parent, size, name)
     local f = CreateFrame("Frame", name, parent)
     f:SetSize(size, size)
@@ -197,8 +216,17 @@ local function MiniPin()
     local east, north = Offset()
     if not east then if miniPin then miniPin:Hide() end return end
     miniPin = miniPin or MakePin(Minimap, 18, "DungeonReadyMiniPin")
-    local zoom = (Minimap:GetZoom() or 0) + 1
-    local yards = ((IsIndoors and IsIndoors()) and INDOOR or OUTDOOR)[zoom] or 466
+    -- how many yards the minimap shows: asked from the minimap itself where the
+    -- game can tell (the modern minimap), else the classic table
+    local yards
+    if Minimap.GetViewRadius then
+        local ok, rad = pcall(Minimap.GetViewRadius, Minimap)
+        if ok and rad and rad > 0 then yards = rad * 2 end
+    end
+    if not yards then
+        local zoom = (Minimap:GetZoom() or 0) + 1
+        yards = (minimapIndoors and INDOOR or OUTDOOR)[zoom] or 466
+    end
     local r = Minimap:GetWidth() / 2
     local px, py = east / (yards / 2) * r, north / (yards / 2) * r
     if GetCVar and GetCVar("rotateMinimap") == "1" then
@@ -208,15 +236,43 @@ local function MiniPin()
     local dist = math.sqrt(px * px + py * py)
     local edge = r - 8
     if dist > edge then
+        -- outside what the minimap shows: only on the rim if you want that (the
+        -- arrow on screen shows the way); a mark that keeps the same distance
+        -- from you looks like a place, and misleads
+        if not ns.db.miniPinEdge then miniPin:Hide() return end
         px, py = px / dist * edge, py / dist * edge
-        miniPin:SetAlpha(0.75) -- further away: at the edge, in its direction
+        miniPin:SetAlpha(0.5)
+        miniPin:SetScale(0.7)
     else
         miniPin:SetAlpha(1)
+        miniPin:SetScale(1)
     end
     miniPin:ClearAllPoints()
     miniPin:SetPoint("CENTER", Minimap, "CENTER", px, py)
     miniPin:SetFrameLevel(Minimap:GetFrameLevel() + 20)
     miniPin:Show()
+end
+
+-- /dr pin: what the minimap mark is based on (to find out why it floats)
+function A.DebugPin()
+    local east, north, d = Offset()
+    local rad, src
+    if Minimap.GetViewRadius then
+        local ok, r = pcall(Minimap.GetViewRadius, Minimap)
+        if ok then rad, src = r, "GetViewRadius" end
+    end
+    local zoom = (Minimap:GetZoom() or 0) + 1
+    local indoors = minimapIndoors
+    local tab = (indoors and INDOOR or OUTDOOR)[zoom]
+    ns.Print("pin: target %s, %s yd away (east %s, north %s)", target and (target.title or "?") or "none",
+        d and ("%.0f"):format(d) or "?", east and ("%.0f"):format(east) or "?", north and ("%.0f"):format(north) or "?")
+    ns.Print("pin: minimap %s px wide, zoom %d, %s; view radius %s (%s), table %s yd wide",
+        ("%.0f"):format(Minimap:GetWidth() or 0), zoom, indoors and "indoors" or "outdoors",
+        rad and ("%.1f"):format(rad) or "none", src or "-", tab or "?")
+    local pt = miniPin and miniPin:IsShown() and { miniPin:GetPoint(1) }
+    ns.Print("pin: shown %s at %s, %s; rotate minimap %s", miniPin and miniPin:IsShown() and "yes" or "no",
+        pt and ("%.0f"):format(pt[4] or 0) or "-", pt and ("%.0f"):format(pt[5] or 0) or "-",
+        GetCVar and GetCVar("rotateMinimap") or "?")
 end
 
 function A.UpdatePins()
@@ -241,11 +297,17 @@ function A:Init()
     -- the marks move with you (minimap) and with the map you look at
     local driver, acc = CreateFrame("Frame"), 0
     driver:SetScript("OnUpdate", function(_, el)
+        -- the minimap mark every frame, so it sticks to the ground as you move
+        if target or (miniPin and miniPin:IsShown()) then MiniPin() end
         acc = acc + el
         if acc < 0.1 then return end
         acc = 0
         if target or (mapPin and mapPin:IsShown()) or (miniPin and miniPin:IsShown()) then A.UpdatePins() end
     end)
+    for _, ev in ipairs({ "MINIMAP_UPDATE_ZOOM", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
+        ns:On(ev, function() if not checking then pcall(CheckMinimapIndoors) end; checking = false end)
+    end
+    pcall(CheckMinimapIndoors)
     if WorldMapFrame then
         WorldMapFrame:HookScript("OnShow", function() A.UpdatePins() end)
         if WorldMapFrame.OnMapChanged then hooksecurefunc(WorldMapFrame, "OnMapChanged", function() A.UpdatePins() end) end
