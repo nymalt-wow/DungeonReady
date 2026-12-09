@@ -188,7 +188,7 @@ local function Build()
     scroll:SetScrollChild(content)
 
     Heading("General")
-    Note("|cffe8b04a/dr|r  open the guide (or the dungeon list)\n|cffe8b04a/dr pick|r  choose dungeons\n|cffe8b04a/dr next|r  mark the step done\n|cffe8b04a/dr replan|r  plan the route again\n|cffe8b04a/dr arrow|r  show or hide the arrow\n|cffe8b04a/dr pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dr group|r  who in your group uses Dungeon Ready\n|cffe8b04a/dr options|r  this page", "GameFontHighlight")
+    Note("|cffe8b04a/dr|r  open the guide (the dungeon list when all is done)\n|cffe8b04a/dr pick|r  choose dungeons\n|cffe8b04a/dr next|r  mark the step done\n|cffe8b04a/dr replan|r  plan the route again\n|cffe8b04a/dr arrow|r  show or hide the arrow\n|cffe8b04a/dr pass|r  mark a pass or cave entrance where you stand\n|cffe8b04a/dr group|r  who in your group uses Dungeon Ready\n|cffe8b04a/dr options|r  this page", "GameFontHighlight")
     Check("showMinimap", "Show minimap button")
     Check("reopen", "Open the guide again after login or reload", "If it was open when you left.")
 

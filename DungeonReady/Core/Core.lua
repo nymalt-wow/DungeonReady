@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.31"
+ns.VERSION = "0.11.34"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -310,7 +310,8 @@ SLASH_DUNGEONREADY1, SLASH_DUNGEONREADY2 = "/dr", "/dungeonready"
 SlashCmdList.DUNGEONREADY = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
     if msg == "" then
-        if #ns.Planner.Selected() > 0 then ns.Guide:Show() else ns.Picker:Toggle() end
+        -- the guide while there is something to do; else the dungeon list
+        if #ns.Planner.Selected() > 0 and ns.Planner.Current() then ns.Guide:Show() else ns.Picker:Toggle() end
     elseif msg == "pick" or msg == "dungeons" then
         if ns.Picker then ns.Picker:Toggle() end
     elseif msg == "guide" then

@@ -192,7 +192,11 @@ local function Build()
     end
     frame.min = UI.HeadButton(frame, "-", "Minimize / expand", function() GD:SetCollapsed(not ns.cdb.collapsed) end)
     frame.min:SetPoint("RIGHT", frame.close, "LEFT", -6, 0)
-    frame.pick = UI.Button(frame, "Dungeons", 70, 18, function() ns.Picker:Show() end)
+    -- the dungeon list takes the guide's place; closing it brings the guide back
+    frame.pick = UI.Button(frame, "Dungeons", 70, 18, function()
+        if not InCombatLockdown() then GD.HideForPicker() end
+        ns.Picker:Show()
+    end)
     frame.pick.tip = "Choose other dungeons"
     frame.gear = UI.GearButton(frame)
     frame.gear:SetPoint("RIGHT", frame.min, "LEFT", -6, 0)
@@ -467,9 +471,9 @@ function GD:Layout()
     if not e then
         frame.empty:Show()
         if #PL.Selected() == 0 then
-            frame.empty:SetText("No dungeon chosen.\nType |cffe8b04a/dr|r or click the minimap button to pick one.")
+            frame.empty:SetText("No dungeon chosen.\nClick the |cffe8b04aDungeons|r button above (or type |cffe8b04a/dr pick|r) to pick one.")
         elseif total > 0 then
-            frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with |cffe8b04a/dr|r.")
+            frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with the |cffe8b04aDungeons|r button above (or |cffe8b04a/dr pick|r).")
         else
             frame.empty:SetText("Nothing to do for the chosen dungeons at your level.")
         end
@@ -1542,6 +1546,17 @@ end
 
 function GD.Active() return frame and frame:IsShown() and ns.cdb.guideShown end
 
+function GD.HideForPicker()
+    if not (frame and frame:IsShown()) then return end
+    GD.forPicker = true
+    SoftHide()
+end
+function GD.PickerClosed()
+    if not GD.forPicker then return end
+    GD.forPicker = nil
+    if frame and not frame:IsShown() and ns.cdb.guideShown then GD:Show() end
+end
+
 function GD:Refresh()
     if not frame then return end
     if not ns.cdb.guideShown or #PL.Selected() == 0 then
@@ -1574,6 +1589,8 @@ function GD:Refresh()
     GD:ComputeLegs(changed)
     GD:Layout()
     if changed and e then GD:SetWaypoint(false) end
+    -- nothing left to do: no arrow, no marks on the map
+    if not e and ns.Waypoint then ns.Waypoint.Clear() end
 end
 
 -- header-only mode: hide everything below the header bar

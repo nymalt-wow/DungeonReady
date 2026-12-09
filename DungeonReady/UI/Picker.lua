@@ -176,7 +176,10 @@ local function Build()
     frame = UI.Window("DungeonReadyPicker", W, H, "Dungeon Ready")
     frame:Hide()
     frame:SetScript("OnShow", function() ns.cdb.pickerShown = true; P:Refresh() end)
-    frame:HookScript("OnHide", function() if not ns.loggingOut then ns.cdb.pickerShown = false end end)
+    frame:HookScript("OnHide", function()
+        if not ns.loggingOut then ns.cdb.pickerShown = false end
+        if ns.Guide and ns.Guide.PickerClosed then ns.Guide.PickerClosed() end
+    end)
     frame.min = UI.HeadButton(frame, "-", "Minimize / expand", function()
         ns.cdb.pickerCollapsed = not ns.cdb.pickerCollapsed
         P:Refresh()
