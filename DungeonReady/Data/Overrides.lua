@@ -11,10 +11,46 @@ local _, ns = ...
 --            quests the source data does not have (new in Forever)
 ----------------------------------------------------------------------
 local FIX = {
-    npcs = {},
+    -- clearer texts (the source data only says the container): by the text
+    texts = {
+        ULDA = {
+            ["Shattered Necklace Topaz - in Conspicuous Urn"] =
+                "Shattered Necklace Topaz - in Conspicuous Urn, in the room of the Lost Dwarves (Baelog). Easy to walk past",
+        },
+    },
+    npcs = {
+        -- positions checked against comments and old maps: confirm in game
+        n7292 = { id = 7292, name = "Dinita Stonemantle", map = 1455, x = 35.6, y = 60.4 },
+        n3009 = { id = 3009, name = "Bena Winterhoof", map = 1456, x = 46.9, y = 33.6 },
+        n5770 = { id = 5770, name = "Nara Wildmane", map = 1456, x = 75.6, y = 31.2 },
+        n2916 = { id = 2916, name = "Historian Karnik", map = 1455, x = 77.5, y = 11.8 },
+    },
     steps = {},
     levels = {
         [98423] = { 16, 9 },
+        [2439] = { 47, 40 }, [2440] = { 47, 40 },
+        [2963] = { 50, 45 }, [2965] = { 50, 45 },
+    },
+    -- quests that need another first (not in the source data)
+    prereqs = {
+        [2439] = { 2279 }, [2440] = { 2280 },
+        [2963] = { 2439 }, [2965] = { 2440 },
+    },
+    -- steps you wait at: the quest giver does something first.
+    -- wait = { on = "turnin" of quest `after` | "accept" of this quest,
+    --          secs = about how long, npc = who talks, ready = what they say when done }
+    waits = {
+        ULDA = {
+            -- after Restoring the Necklace (2204) Talvash goes into his house
+            -- for a spell focus (about 30 s), then offers the next part
+            { quest = 2361, type = "accept", wait = { on = "turnin", after = 2204, secs = 29,
+                npc = "Talvash del Kissel", ready = "Fantastic",
+                text = "Talvash goes into his house to fetch something. Stay here - talk to him when he is back out." } },
+            -- then he restores the necklace (about 20 s) before you can hand it in
+            { quest = 2361, type = "turnin", wait = { on = "accept", secs = 18,
+                npc = "Talvash del Kissel", ready = "Success",
+                text = "Talvash is restoring the necklace. Stay here - hand it in when he is done." } },
+        },
     },
     add = {
         THANES = {
@@ -26,6 +62,28 @@ local FIX = {
                   from = "the Treaty of Understanding tablet",
                   text = "Open the vault doors in the last room (where Durgen Dirgehammer is) and click the Treaty of Understanding tablet behind one of them. Easy to miss - take it before you leave." },
                 { faction = "Alliance", map = 1455, npcKey = "n2784", quest = 98423, type = "turnin", x = 39.1, y = 56.2 },
+            },
+        },
+        -- the Platinum Discs: the reward voucher and the talk that ends the
+        -- chain in town (Seeing What Happens in Tanaris is only a tip)
+        ULDA = {
+            titles = { [2439] = "The Platinum Discs", [2440] = "The Platinum Discs",
+                       [2963] = "Portents of Uldum", [2965] = "Portents of Uldum" },
+            steps = {
+                { faction = "Alliance", map = 1455, npcKey = "n5387", quest = 2439, type = "accept", x = 69.9, y = 18.6 },
+                { faction = "Alliance", map = 1455, npcKey = "n7292", quest = 2439, type = "turnin", x = 35.6, y = 60.4,
+                  text = "to Dinita Stonemantle in the Vault (the bank) - pick your potions" },
+                { faction = "Alliance", map = 1455, npcKey = "n5387", quest = 2963, type = "accept", x = 69.9, y = 18.6 },
+                { faction = "Alliance", map = 1455, npcKey = "n2916", quest = 2963, type = "turnin", x = 77.5, y = 11.8,
+                  text = "to Historian Karnik in the Hall of Explorers",
+                  tip = "Next: Seeing What Happens, at the Uldum gates in southern Tanaris (group quest). Take it if you are heading that way." },
+                { faction = "Horde", map = 1456, npcKey = "n3978", quest = 2440, type = "accept", x = 34.4, y = 46.9 },
+                { faction = "Horde", map = 1456, npcKey = "n3009", quest = 2440, type = "turnin", x = 46.9, y = 33.6,
+                  text = "to Bena Winterhoof, the alchemy trainer - pick your potions" },
+                { faction = "Horde", map = 1456, npcKey = "n3978", quest = 2965, type = "accept", x = 34.4, y = 46.9 },
+                { faction = "Horde", map = 1456, npcKey = "n5770", quest = 2965, type = "turnin", x = 75.6, y = 31.2,
+                  text = "to Nara Wildmane on the Elder Rise",
+                  tip = "Next: Seeing What Happens, at the Uldum gates in southern Tanaris (group quest). Take it if you are heading that way." },
             },
         },
     },
@@ -51,6 +109,21 @@ end
 function ns.ApplyOverrides()
     for k, n in pairs(FIX.npcs) do ns.NPCS[k] = n end
     for q, l in pairs(FIX.levels) do ns.QUEST_LEVELS[q] = l end
+    for q, p in pairs(FIX.prereqs) do ns.QUEST_PREREQS[q] = p end
+    for key, list in pairs(FIX.waits) do
+        local d = ns.dungeons[key]
+        for _, w in ipairs(list) do
+            for _, st in ipairs(d and d.steps or {}) do
+                if st.quest == w.quest and st.type == w.type then st.wait = w.wait end
+            end
+        end
+    end
+    for key, list in pairs(FIX.texts) do
+        local d = ns.dungeons[key]
+        for _, st in ipairs(d and d.steps or {}) do
+            if st.text and list[st.text] then st.text = list[st.text] end
+        end
+    end
     for key, patch in pairs(FIX.steps) do
         local d = ns.dungeons[key]
         if d then

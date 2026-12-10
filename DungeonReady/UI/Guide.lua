@@ -18,6 +18,15 @@ local current, legs, legsFrom, lastStepUid
 
 local function StepParts(e)
     local d = e.dungeon
+    -- the quest giver is busy: wait for him, with a rough countdown
+    local left = ns.Quests.WaitLeft(e)
+    if left then
+        local npc = e.npcKey and ns.NPCS[e.npcKey]
+        local clock = left > 0 and ("about %d:%02d left"):format(math.floor(left / 60), math.floor(left % 60))
+            or "any moment now"
+        return ("Wait for %s%s|r"):format(UI.Hex(C.goldL), npc and npc.name or e.wait.npc or "the quest giver"),
+            (e.wait.text or "") .. "\n|cffffb84d" .. clock .. "|r"
+    end
     local title = e.quest and e.quest > 0 and ns.QuestTitle(e.quest, d) or nil
     local npc = e.npcKey and ns.NPCS[e.npcKey]
     local npcName = npc and npc.name
@@ -69,10 +78,17 @@ local function InsideLine(e)
             .. "  |cffffb84d(before you leave)|r", ""
     end
     local what = (e.text or title):match("^(.-)%s+%-%s") or e.text or title
+    -- where it comes from, short: "Grimlok", "in Shadowforge Cache"
+    local from = (e.text or ""):match("%s%-%s(.+)$")
+    if from then
+        from = from:gsub("^drops from ", ""):gsub("^dropped by ", "")
+        if #from > 70 then from = from:sub(1, 68) .. "…" end
+    end
     local prog, done = Progress(e)
     local count = prog and prog:match("(%d+%s*/%s*%d+)")
     if count then what = what:gsub(" %d+ x ", " ", 1):gsub("^(%a+) %d+ ", "%1 ", 1) end -- the count is on the right
     if done then return ("|cff73d973%s|r"):format(what), "|cff73d973done|r" end
+    if from then what = ("%s  |cff9d9d9d(%s)|r"):format(what, from) end
     return what, count and count:gsub("%s", "") or "dungeon"
 end
 GD.InsideLine = InsideLine
@@ -369,6 +385,20 @@ local function Build()
     frame.travelLine = UI.Divider(frame)
     frame.tip = UI.Text(frame, 10, C.ready)
     frame.tip:SetWidth(W - 28)
+    -- "Before Archaedas": what has to be done before a boss you cannot undo
+    frame.lock = CreateFrame("Frame", nil, frame)
+    frame.lock:SetWidth(W - 24)
+    frame.lock.bg = frame.lock:CreateTexture(nil, "BACKGROUND")
+    frame.lock.bg:SetAllPoints()
+    frame.lock.bg:SetColorTexture(0.55, 0.08, 0.08, 0.35)
+    frame.lock.bar = frame.lock:CreateTexture(nil, "ARTWORK")
+    frame.lock.bar:SetPoint("TOPLEFT"); frame.lock.bar:SetPoint("BOTTOMLEFT"); frame.lock.bar:SetWidth(2)
+    frame.lock.bar:SetColorTexture(0.9, 0.25, 0.25, 1)
+    frame.lock.text = UI.Text(frame.lock, 10, { 1, 0.85, 0.85 })
+    frame.lock.text:SetPoint("TOPLEFT", 8, -5)
+    frame.lock.text:SetWidth(W - 40)
+    frame.lock.text:SetJustifyH("LEFT")
+    frame.lock:Hide()
     -- "On the way": open objectives you pass on the way to the current step
     frame.wayBg = frame:CreateTexture(nil, "BACKGROUND", nil, 2)
     frame.wayBg:SetColorTexture(0.18, 0.42, 0.18, 0.28)
@@ -525,7 +555,7 @@ function GD:Layout()
     local showCur = e ~= nil
     for _, w in pairs(cur) do w:SetShown(showCur) end
     frame.btns:SetShown(showCur)
-    frame.travelHead:Hide(); frame.travelLine:Hide(); frame.tip:Hide()
+    frame.travelHead:Hide(); frame.travelLine:Hide(); frame.tip:Hide(); frame.lock:Hide()
     frame.nextHead:Hide(); frame.nextLine:Hide()
     frame.warnHead:Hide(); frame.warnLine:Hide()
 
@@ -781,6 +811,30 @@ function GD:Layout()
         -- all at once (you meet it in the order the dungeon has, not ours)
         local here = PL.CurrentInstance()
         local inHere = here and e.dungeon == here
+        frame.lock:Hide()
+        GD.locks = nil
+        if inHere then
+            local locks = PL.BossLocks(here)
+            GD.locks = locks
+            if #locks > 0 then
+                local lines = {}
+                for _, k in ipairs(locks) do
+                    local item = (k.boss.text or ""):match("^(.-)%s+%-%s") or "The drop"
+                    local q = ns.QuestTitle(k.boss.quest, here)
+                    lines[#lines + 1] = ("|cffff6060Before %s|r\n%s only drops if you have %s. Kill %s too early and it is a whole new run.\n|cffffd0d0First:|r"):format(
+                        k.name, item, q, k.name)
+                    for _, m in ipairs(k.missing) do
+                        local t = InsideLine(m)
+                        lines[#lines + 1] = "  - " .. (t or "?"):gsub("%s+|cffffb84d%(before you leave%)|r", "")
+                    end
+                end
+                frame.lock.text:SetText(table.concat(lines, "\n"))
+                frame.lock:SetHeight(frame.lock.text:GetStringHeight() + 10)
+                Place(frame.lock, y + 2)
+                frame.lock:Show()
+                y = y + frame.lock:GetHeight() + 8
+            end
+        end
         frame.nextHead:SetText(inHere and "Also in here" or "Up next")
         local shown = 0
         for i = (leaving and idx or idx + 1), #PL.route do
@@ -801,7 +855,22 @@ function GD:Layout()
                 UI.SetIcon(r.icon, n.type == "enter" and "enter" or n.type)
                 local t = StepParts(n)
                 local right
-                if inHere then t, right = InsideLine(n) end
+                if inHere then
+                    t, right = InsideLine(n)
+                    local locked
+                    for _, k in ipairs(GD.locks or {}) do
+                        if k.boss == n then
+                            locked = true
+                            GD.hadLock = GD.hadLock or {}
+                            GD.hadLock[n.uid] = k.name
+                            t = ("|cffff6060%s - not yet: %d thing%s first|r"):format(k.name, #k.missing, #k.missing == 1 and "" or "s")
+                            right = "|cffff6060locked|r"
+                        end
+                    end
+                    if not locked and GD.hadLock and GD.hadLock[n.uid] then
+                        t = ("|cff73d973Ready for %s|r  %s"):format(GD.hadLock[n.uid], t)
+                    end
+                end
                 if n.dungeon and n.dungeon.extra then t = "|cffe8b04a[Extra]|r " .. t end
                 r.text:SetText(t)
                 local np = Where(n)
@@ -1381,6 +1450,13 @@ end
 function GD:Tick()
     if not frame:IsShown() then return end
     GD:TargetRange()
+    -- walked into a dungeon (or out): the arrow goes (or comes back) at once
+    local inside = PL.CurrentInstance() and true or false
+    if inside ~= GD.wasInside then
+        GD.wasInside = inside
+        GD.dirtyLegs = true
+        GD:SetWaypoint(false)
+    end
     local e = PL.Current()
     if e ~= current then
         GD:Refresh()
@@ -1504,6 +1580,12 @@ end
 -- Waypoint: the next place to go (first leg), not the final target
 ----------------------------------------------------------------------
 function GD:SetWaypoint(announce)
+    -- inside a dungeon there is no map to point on: no arrow, no marks
+    if PL.CurrentInstance() then
+        spotKey = nil
+        ns.Waypoint.Clear()
+        return
+    end
     if current and current.spots then
         local i, n, ent, cave = GD:SpotTarget(current)
         if ent then
@@ -1655,6 +1737,36 @@ end
 
 function GD.Active() return frame and frame:IsShown() and ns.cdb.guideShown end
 
+-- targeting (or mousing over) a boss that is locked: a big warning, once
+local warned = {}
+local function NpcIdOf(unit)
+    local guid = UnitGUID and UnitGUID(unit)
+    if not guid or ns.Secret(guid) then return end
+    local id = guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")
+    return tonumber(id)
+end
+function GD.CheckLockedBoss(unit)
+    -- (worked out here too: the guide may be folded up, with no layout)
+    local inst = PL.CurrentInstance()
+    if not inst then return end
+    local id = NpcIdOf(unit)
+    if not id then return end
+    local locks = PL.BossLocks(inst)
+    for _, k in ipairs(locks) do
+        if k.npc == id and not warned[k.boss.uid] then
+            warned[k.boss.uid] = true
+            local first = k.missing[1] and InsideLine(k.missing[1]) or ""
+            local msg = ("Wait - %s! You do not have %s yet. Kill him now and it will not drop. Still missing: %s"):format(
+                k.name, ns.QuestTitle(k.boss.quest, k.boss.dungeon), first:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+            if RaidNotice_AddMessage and RaidWarningFrame then
+                RaidNotice_AddMessage(RaidWarningFrame, msg, ChatTypeInfo and ChatTypeInfo["RAID_WARNING"] or { r = 1, g = 0.3, b = 0.3 })
+            end
+            if PlaySound then pcall(PlaySound, 8959) end
+            ns.Print("|cffff6060%s|r", msg)
+        end
+    end
+end
+
 function GD.HideForPicker()
     if not (frame and frame:IsShown()) then return end
     GD.forPicker = true
@@ -1757,6 +1869,8 @@ function GD:Init()
     if ns.db.windowLock then frame:SetMovable(false); frame:RegisterForDrag() end
     GD.ready = true -- from here on, a hide by the player closes the guide
     ns:On("ZONE_CHANGED_NEW_AREA", function() ns.RequestUpdate(1) end)
+    ns:On("PLAYER_TARGET_CHANGED", function() pcall(GD.CheckLockedBoss, "target") end)
+    ns:On("UPDATE_MOUSEOVER_UNIT", function() pcall(GD.CheckLockedBoss, "mouseover") end)
     -- combat: fold to the header bar, unfold afterwards if it was open
     ns:On("PLAYER_REGEN_DISABLED", function()
         if ns.db.combatFold and not ns.cdb.collapsed then

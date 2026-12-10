@@ -191,6 +191,44 @@ local function Analyse(d)
     -- main quests: something to do inside
     d.mainQuests = {}
     for q in pairs(inside) do if q > 0 then d.mainQuests[q] = true end end
+    -- follow-ups of a dungeon quest (back in town: an upgraded reward, the
+    -- next voucher) are part of the dungeon too: it is not done before them
+    -- Only quick ones: nothing to kill or collect, and in the same town
+    -- where the quest before it was handed in.
+    d.followQuests = {}
+    if not d.extra then
+        local maps, hasDo = {}, {}
+        for _, s in ipairs(d.steps) do
+            local q = s.quest
+            if q and q > 0 and ns.StepVisible(s) then
+                if s.type == "do" or s.inside or not s.map then hasDo[q] = true end
+                maps[q] = maps[q] or {}
+                maps[q][s.type] = s.map
+            end
+        end
+        local function Quick(q, pre)
+            if hasDo[q] or not maps[q] or not maps[pre] then return false end
+            local town = maps[pre].turnin
+            return town ~= nil and maps[q].accept == town and (maps[q].turnin or town) == town
+        end
+        local changed = true
+        while changed do
+            changed = false
+            for _, s in ipairs(d.steps) do
+                local q = s.quest
+                if q and q > 0 and not d.mainQuests[q] and ns.StepVisible(s) then
+                    for _, pre in ipairs(Q.Prereqs(q)) do
+                        if d.mainQuests[pre] and Quick(q, pre) then
+                            d.mainQuests[q] = true
+                            d.followQuests[q] = true
+                            changed = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
     -- an extra has no inside: every quest of the chain counts
     if d.extra then
         for _, s in ipairs(d.steps) do
@@ -327,10 +365,12 @@ function P.Assess(d)
     for _, q in ipairs(quests) do
         local isMain = d.mainQuests[q]
         local st = Q.State(q, d)
+        -- a follow-up you are too low for yet does not hold the dungeon back
+        if d.followQuests[q] and locked[q] and st == 0 then isMain = nil end
         if isMain then
             a.main = a.main + 1
             if st == 3 then a.mainDone = a.mainDone + 1 end
-        else
+        elseif not d.followQuests[q] then
             a.pre = a.pre + 1
         end
         if locked[q] and isMain then
@@ -394,6 +434,39 @@ function P.ExtraNext(d)
             return s
         end
     end
+end
+
+-- A boss you must not kill yet: a step of his (a drop) needs something
+-- else in the dungeon first, and that is not done. Kill him too early and
+-- the drop is gone for this run (Archaedas and the Power Source).
+--   returns { { boss = step, name = "Archaedas", npc = id, missing = { steps } } }
+function P.BossLocks(d)
+    local out = {}
+    if not d then return out end
+    for _, s in ipairs(d.steps) do
+        if s.inside and s.type == "do" and s.targets and #s.targets <= 2 and ns.StepVisible(s) and not Q.StepDone(s) then
+            -- what it waits for, all the way back, that is not done yet
+            local missing, seen = {}, {}
+            local function Walk(x)
+                for _, dep in ipairs(x.deps or {}) do
+                    if not seen[dep] then
+                        seen[dep] = true
+                        if not P.EntryDone(dep) and not Q.StepDone(dep) then
+                            if dep.inside then table.insert(missing, dep) end
+                            Walk(dep)
+                        end
+                    end
+                end
+            end
+            Walk(s)
+            if #missing > 0 then
+                local npc = ns.NPCS[s.targets[1]]
+                table.sort(missing, function(a, b) return (a.index or 0) < (b.index or 0) end)
+                out[#out + 1] = { boss = s, name = npc and npc.name or "the boss", npc = npc and npc.id, missing = missing }
+            end
+        end
+    end
+    return out
 end
 
 function P.CurrentInstance()

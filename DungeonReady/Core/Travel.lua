@@ -909,6 +909,30 @@ function T.Route(from, to, toName)
         end
     end
     T._walkCost = WalkCost
+    -- a pass you do not cross (you are in the same zone before and after it,
+    -- the pass just lies on the way): no "ride through the pass" for it
+    do
+        local out, i = {}, 1
+        while i <= #merged do
+            local l, nx = merged[i], merged[i + 1]
+            if l.kind == "walk" and l.to.isPass and nx and nx.kind == "walk" then
+                local a1, a2 = Zones(l.from)
+                local b1, b2 = Zones(nx.to)
+                local same = (a1 and (a1 == b1 or a1 == b2)) or (a2 and (a2 == b1 or a2 == b2))
+                if same then
+                    out[#out + 1] = { kind = "walk", from = l.from, to = nx.to }
+                    i = i + 2
+                else
+                    out[#out + 1] = l
+                    i = i + 1
+                end
+            else
+                out[#out + 1] = l
+                i = i + 1
+            end
+        end
+        merged = out
+    end
     merged = T.PickUpFlights(merged, Zones)
     for _, l in ipairs(merged) do
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
@@ -941,9 +965,20 @@ local function SegOff(p, a, b)
 end
 function T.PickUpFlights(legs, Zones)
     if ns.db.learnFlights == false then return legs end
+    -- only when we know which flight paths this character has (else every
+    -- flight master looks new)
+    if not T.FlightsLearned() then return legs end
+    -- and never one the trip already flies from or to
+    local flown = {}
+    for _, l in ipairs(legs) do
+        if l.kind == "fly" or (l.to and l.to.isFlight) or (l.from and l.from.isFlight) then
+            if l.from and l.from.id then flown[l.from.id] = true end
+            if l.to and l.to.id then flown[l.to.id] = true end
+        end
+    end
     local open = {}
     for id, f in pairs(FactionTable()) do
-        if not ns.cdb.known[id] then
+        if not ns.cdb.known[id] and not flown[id] then
             local p = G.Pos(f)
             if p then
                 p.name, p.learn, p.id, p.npc, p.full, p.isFlight = f.name, true, id, T.FlightNpc(id), f.full, true

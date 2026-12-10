@@ -49,10 +49,60 @@ end
 
 local completedCache = {}
 local function Invalidate() log = nil; wipe(completedCache) end
+
+----------------------------------------------------------------------
+-- Waiting for a quest giver (he walks off, does something, comes back):
+-- when the quest was handed in / taken, and what NPCs said since
+----------------------------------------------------------------------
+local turnedAt, acceptedAt, said = {}, {}, {}
+local waitTicker
+local function WaitTick()
+    if waitTicker or not (C_Timer and C_Timer.NewTicker) then return end
+    waitTicker = C_Timer.NewTicker(1, function()
+        ns.RequestUpdate(0)
+        local busy = false
+        for _, t in pairs(turnedAt) do if GetTime() - t < 120 then busy = true end end
+        for _, t in pairs(acceptedAt) do if GetTime() - t < 120 then busy = true end end
+        if not busy then waitTicker:Cancel(); waitTicker = nil end
+    end)
+end
+
+-- seconds left (<= 0: any moment now), or nil when there is nothing to wait for
+function Q.WaitLeft(s)
+    local w = s and s.wait
+    if not w then return end
+    local t0 = w.on == "turnin" and turnedAt[w.after] or (w.on == "accept" and acceptedAt[s.quest])
+    if not t0 then return end
+    if s.type == "turnin" and Q.State(s.quest, s.dungeon) >= 2 then return end
+    if w.ready then
+        for _, m in ipairs(said) do
+            if m.t >= t0 and m.who == w.npc and m.text:find(w.ready, 1, true) then return end
+        end
+    end
+    local left = w.secs - (GetTime() - t0)
+    if left < -20 then return end -- something else happened: stop waiting
+    return left
+end
+
 function Q:Init()
     for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "UNIT_QUEST_LOG_CHANGED" }) do
         ns:On(e, function() Invalidate(); ns.RequestUpdate(0.4) end)
     end
+    ns:On("QUEST_TURNED_IN", function(q) if type(q) == "number" then turnedAt[q] = GetTime(); WaitTick() end end)
+    -- classic gives (log index, quest id), newer clients only the id
+    ns:On("QUEST_ACCEPTED", function(a, b)
+        local q = (type(b) == "number" and b > 0) and b or a
+        if type(q) == "number" then acceptedAt[q] = GetTime(); WaitTick() end
+    end)
+    ns:On("CHAT_MSG_MONSTER_SAY", function(text, who)
+        pcall(function()
+            if type(text) ~= "string" or type(who) ~= "string" then return end
+            if ns.Secret and (ns.Secret(text) or ns.Secret(who)) then return end
+            said[#said + 1] = { t = GetTime(), who = who, text = text }
+            if #said > 20 then table.remove(said, 1) end
+            ns.RequestUpdate(0)
+        end)
+    end)
     ns:On("PLAYER_LEVEL_UP", function() ns.RequestUpdate(0.5) end)
 end
 
