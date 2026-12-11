@@ -19,6 +19,8 @@ table.insert(ns.DUNGEON_LIST, {
     maxLevel = 60,
     icon = "Interface\\Icons\\INV_Misc_Bag_10",
     reward = "3% more experience while rested in it, and a 12-slot bag",
+    -- the whole chain on foot (Alliance, recorded in game), and with a mount
+    duration = "about 1 h 20 min on foot, less with a mount",
     titles = {
         [79007] = "...and that note you found", [79008] = "...and that note you found",
         [79192] = "Stepping Stones", [79980] = "Scramble", [79974] = "Wet Job",
@@ -52,15 +54,20 @@ table.insert(ns.DUNGEON_LIST, {
         -- 5: Loch Modan dam
         { quest = 79974, type = "turnin", map = 1432, x = 49.4, y = 12.9, where = "Eagle Figurine",
           text = "On the dam: get onto the carved heads that face the Wetlands, the Eagle Figurine is there",
-          tip = "Quick way back: jump off to the right - you come back to life at Thelsamar's spirit healer." },
+          tip = "Do not run off the heads on the Wetlands side: some spots kill you even at full health." },
         { quest = 79975, type = "accept", map = 1432, x = 49.4, y = 12.9, where = "Eagle Figurine",
           text = "From the Eagle Figurine" },
         -- 6: Thoradin's Wall
-        { quest = 79975, type = "turnin", map = 1424, x = 87.3, y = 49.6, where = "Messenger Bag",
-          text = "Use the cart to get up into Thoradin's Wall - the Messenger Bag hangs on the outside, to the right" },
-        { quest = 79976, type = "accept", map = 1424, x = 87.3, y = 49.6, where = "Messenger Bag",
+        { quest = 79975, type = "turnin", map = 1417, x = 22.5, y = 24.1, where = "Messenger Bag",
+          text = "Up on Thoradin's Wall: jump onto the barrel by the cart, then onto the right side rail of the cart. "
+              .. "Walk up it and over to the left, to the wooden ladder - then some jumping up and along the wall",
+          tip = "Quick way down from the dam (low level): walk slowly backwards off the heads onto the ledge, turn "
+              .. "and jump into the middle of the river. If a later drop kills you, the Spirit Healer at the Wetlands "
+              .. "graveyard is quicker than the corpse run - but stay away from the crocodiles while you are weak "
+              .. "from Resurrection Sickness. Or walk out through the North Gate Pass." },
+        { quest = 79976, type = "accept", map = 1417, x = 22.5, y = 24.1, where = "Messenger Bag",
           text = "From the Messenger Bag" },
-        { quest = 79976, type = "turnin", map = 1424, x = 87.3, y = 49.6, where = "Hastily Rolled-Up Satchel",
+        { quest = 79976, type = "turnin", map = 1417, x = 22.5, y = 24.1, where = "Hastily Rolled-Up Satchel",
           text = "The Hastily Rolled-Up Satchel just below the bag - your sleeping bag" },
     },
 })

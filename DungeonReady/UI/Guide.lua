@@ -385,6 +385,20 @@ local function Build()
     frame.travelLine = UI.Divider(frame)
     frame.tip = UI.Text(frame, 10, C.ready)
     frame.tip:SetWidth(W - 28)
+    -- a tip you can act on (add a flight path to the trip): click it
+    frame.tipBtn = CreateFrame("Button", nil, frame)
+    frame.tipBtn:SetAllPoints(frame.tip)
+    frame.tipBtn:Hide()
+    frame.tipBtn:SetScript("OnClick", function()
+        if frame.tipAction then
+            GD.fpDetour = frame.tipAction
+            frame.tipAction = nil
+            GD.dirtyLegs = true
+            GD:ComputeLegs(true)
+            GD:SetWaypoint(true)
+            GD:Layout()
+        end
+    end)
     -- "Before Archaedas": what has to be done before a boss you cannot undo
     frame.lock = CreateFrame("Frame", nil, frame)
     frame.lock:SetWidth(W - 24)
@@ -555,7 +569,7 @@ function GD:Layout()
     local showCur = e ~= nil
     for _, w in pairs(cur) do w:SetShown(showCur) end
     frame.btns:SetShown(showCur)
-    frame.travelHead:Hide(); frame.travelLine:Hide(); frame.tip:Hide(); frame.lock:Hide()
+    frame.travelHead:Hide(); frame.travelLine:Hide(); frame.tip:Hide(); frame.tipBtn:Hide(); frame.lock:Hide()
     frame.nextHead:Hide(); frame.nextLine:Hide()
     frame.warnHead:Hide(); frame.warnLine:Hide()
 
@@ -800,6 +814,7 @@ function GD:Layout()
                 Place(frame.tip, y + 2)
                 frame.tip:SetText(frame.tipText)
                 frame.tip:Show()
+                if frame.tipAction then frame.tipBtn:Show() else frame.tipBtn:Hide() end
                 y = y + frame.tip:GetStringHeight() + 6
             end
             y = y + 6
@@ -1014,6 +1029,8 @@ end
 ----------------------------------------------------------------------
 local NET_ON = 15     -- yards: this close to a path, you are on it
 local NET_LINK = 12   -- yards: points (and targets) this close are one place
+local OPEN_ON = 40    -- yards: on a way in open country (you never walk it exactly)
+local OPEN_JOIN = 80  -- yards: off a way in open country: walk to the best point ahead
 local function WayNet()
     local db, seed = ns.db.vias or {}, ns.VIAS or {}
     local keys = {}
@@ -1021,10 +1038,12 @@ local function WayNet()
     for k in pairs(db) do keys[k] = true end
     local nodes, edges = {}, {}
     local rid, starts, inFrom = 0, {}, {}
+    local open
     local function Node(v, kind)
         local pos = G.Pos(v)
         if not pos then return end
-        nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y }, kind = kind, route = rid }
+        nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y, note = v.note }, kind = kind,
+            route = rid, open = open }
         return #nodes
     end
     local function Edge(a, b, both)
@@ -1037,6 +1056,7 @@ local function WayNet()
         if list and #list > 0 then
             rid = rid + 1
             starts[rid] = BaseKey(k)
+            open = (ns.VIA_OPEN or {})[BaseKey(k)] or (ns.VIA_OPEN or {})[k] or nil
             local prev
             for j, v in ipairs(list) do
                 local i = Node(v, j == 1 and "start" or "mid"); Edge(prev, i); prev = i
@@ -1091,13 +1111,27 @@ local function NetPath(me, goal)
             local t = L2 > 0 and math.max(0, math.min(1, ((me.wx - ax) * dx + (me.wy - ay) * dy) / L2)) or 0
             local px, py = ax + t * dx, ay + t * dy
             local off = math.sqrt((me.wx - px) ^ 2 + (me.wy - py) ^ 2)
-            if off <= NET_ON then
+            local openEdge = nodes[e[1]].open and nodes[e[2]].open
+            if off <= (openEdge and OPEN_ON or NET_ON) then
                 on = true
                 -- back toward the start of a one-way stretch costs more too
                 adj[START] = adj[START] or {}
                 local toA, toB = off + t * e[3], off + (1 - t) * e[3]
                 table.insert(adj[START], { e[1], off + t * e[3] * (e[4] and 1 or BACK), toA })
                 table.insert(adj[START], { e[2], toB, toB })
+            end
+        end
+    end
+    -- off a way in open country, but near it: straight to any point of it.
+    -- The search then takes the one with the least left to walk: always one
+    -- ahead, never one you have passed (cutting a corner is fine)
+    for i, n in ipairs(on and {} or nodes) do
+        if n.open and n.pos.cont == me.cont then
+            local d = G.Dist(me, n.pos)
+            if d <= OPEN_JOIN then
+                on = true
+                adj[START] = adj[START] or {}
+                table.insert(adj[START], { i, d, d })
             end
         end
     end
@@ -1156,9 +1190,11 @@ local function ViaTarget(p)
     local path = goalPos and G.Dist(me, goalPos) > VIA_REACH and NetPath(me, goalPos)
     if path then
         for i, n in ipairs(path) do
-            if G.Dist(me, n.pos) > VIA_REACH then
-                return n.pos, { map = n.v.map, x = n.v.x, y = n.v.y, via = true,
-                    name = ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path) }
+            -- in open country a point is passed a bit sooner (you rarely hit it)
+            if G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
+                local name = ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path)
+                if n.v.note then name = n.v.note .. "  |cff9d9d9d(" .. name .. ")|r" end
+                return n.pos, { map = n.v.map, x = n.v.x, y = n.v.y, via = true, name = name }
             end
         end
         return -- at the last point: the target itself
@@ -1442,6 +1478,29 @@ function GD:ComputeLegs(force)
             frame.tipText = ("|cffffd100Get the flight path at %s|r (you do not have it) - it saves a long way back."):format(fp.name)
         end
     end
+    -- leaving for somewhere far: a flight master here you do not have yet
+    frame.tipAction = nil
+    local fpd = GD.fpDetour
+    if fpd and (ns.cdb.known[fpd.id] or fpd.step ~= e.uid) then GD.fpDetour, fpd = nil, nil end
+    if fpd then
+        -- added to the trip: up to the flight master first, on from there
+        local after = T.Route(G.Pos(fpd), target, name) or {}
+        legs = { { kind = "walk", from = me, to = fpd, seconds = fpd.seconds } }
+        for _, l in ipairs(after) do
+            if not (l.kind == "walk" and l.to and l.to.id == fpd.id) then legs[#legs + 1] = l end
+        end
+    elseif not frame.tipText then
+        local lf = T.LeaveFlightTip(me, target, legs)
+        if lf then
+            frame.tipText = ("|cffffd100Before you leave %s: get the %s flight path|r - you do not have it. "
+                .. "About %s %s from here%s.  |cffe8b04aClick to add it to your trip.|r"):format(
+                G.ZoneName(G.ZoneAt(me)), lf.name or "?", T.Duration(lf.seconds),
+                T.HasMount() and "riding" or "running",
+                lf.hearth and ", and you can use your hearthstone from up there" or ", and fly on from there")
+            lf.step = e.uid
+            frame.tipAction = lf
+        end
+    end
     if T.lastCave then
         frame.tipText = ("This is inside a cave (|cffffd100%s|r). Find its entrance - Dungeon Ready remembers it once you walk in (or type /dr pass at the entrance)."):format(G.ZoneName(T.lastCave))
     end
@@ -1617,6 +1676,20 @@ function GD:SetWaypoint(announce)
         if current and current.trade then ns.Waypoint.Clear() end -- a thing to buy: no place to point at
         return
     end
+    -- a flight master you walk up to by a recorded way (up a mountain): along it
+    if p.isFlight and not final then
+        local me, fpPos = G.PlayerPos(), G.Pos(p)
+        local path = me and fpPos and G.Dist(me, fpPos) > 30 and NetPath(me, fpPos)
+        for i, n in ipairs(path or {}) do
+            if G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
+                local short = (p.name or "?"):match("^([^,]+)") or p.name
+                local nm = ("Way to %s (%d/%d)"):format(short, i, #path)
+                if n.v.note then nm = n.v.note .. "  |cff9d9d9d(" .. nm .. ")|r" end
+                ns.Waypoint.Set(n.v.map, n.v.x, n.v.y, nm, announce)
+                return
+            end
+        end
+    end
     local name = p.name or "Dungeon Ready"
     local radius
     if p.isFlight then
@@ -1633,7 +1706,7 @@ function GD:SetWaypoint(announce)
             into = (p.zA == fromZone) and p.zB or p.zA
             out = (into == p.zA) and p.zB or p.zA
         end
-        name = ("Pass from %s to %s"):format(G.ZoneName(out), G.ZoneName(into))
+        name = p.gate and ("Gates of %s"):format(p.gate) or ("Pass from %s to %s"):format(G.ZoneName(out), G.ZoneName(into))
         radius = 60
     elseif p.isCave then
         name, radius = "Cave entrance", 40

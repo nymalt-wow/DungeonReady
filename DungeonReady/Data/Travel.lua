@@ -54,10 +54,17 @@ ns.PASSES = {
     -- learned in game (Bartur, December 2026)
     { a = 1432, b = 1418, map = 1432, x = 47.10, y = 82.07 },  -- Loch Modan - Badlands
     { a = 1431, b = 1434, map = 1431, x = 44.56, y = 87.73 },  -- Duskwood - Stranglethorn Vale
-    { a = 1453, b = 1429, map = 1453, x = 74.55, y = 93.47 },  -- Stormwind (the gate) - Elwynn Forest
-    { a = 1455, b = 1426, map = 1455, x = 15.07, y = 85.87 },  -- Ironforge (the gate) - Dun Morogh
+    { a = 1453, b = 1429, map = 1453, x = 74.55, y = 93.47, gate = "Stormwind" },  -- Stormwind (the gate) - Elwynn Forest
+    { a = 1455, b = 1426, map = 1455, x = 15.07, y = 85.87, gate = "Ironforge" },  -- Ironforge (the gate) - Dun Morogh
     { a = 1429, b = 1436, map = 1429, x = 24.4, y = 80.2 },    -- Elwynn Forest - Westfall (the bridge)
     { a = 1426, b = 1432, map = 1426, x = 86.24, y = 51.28 },  -- Dun Morogh - Loch Modan (the tunnel)
+    { a = 1432, b = 1437, map = 1432, x = 25.0, y = 10.7, name = "North Gate Pass" }, -- Loch Modan - Wetlands
+    { a = 1417, b = 1424, map = 1417, x = 20.0, y = 29.5, name = "the gap in Thoradin's Wall" }, -- Arathi - Hillsbrad
+}
+-- places that look like a pass but are not (a fall off a cliff): a pass
+-- learned near one of these is dropped
+ns.PASS_BAD = {
+    { a = 1432, b = 1437, map = 1432, x = 48.7, y = 10.4, r = 200 }, -- off the Stonewrought Dam
 }
 
 -- Cave entrances written by hand (used until you have walked in yourself)
@@ -72,6 +79,19 @@ ns.PORTALS = {
 -- Way points to places you cannot walk straight to (down in a tunnel under a
 -- city, say), in order. Key: "map:x:y" of the target, as GD.ViaKey makes it.
 -- Learned in game with /dr via, and put here for everyone.
+-- ways in open country: you may join them anywhere along the way (in
+-- tunnels and caves only at their start: a point below you is not near)
+ns.VIA_OPEN = {
+    ["1436:44.4:92.4"] = true, ["1434:27.6:76.7"] = true, ["1434:27.5:77.8"] = true,
+    ["1442:40.6:52.4"] = true, ["1442:39.6:49.8"] = true, ["1442:36.4:7.2"] = true,
+    ["1432:49.4:12.9"] = true, ["1417:45.8:46.2"] = true, ["1417:25.0:21.3"] = true,
+}
+-- how long a way takes on foot (recorded, pauses taken out), seconds
+ns.VIA_SECS = {
+    ["1442:40.6:52.4"] = 1054, ["1442:39.6:49.8"] = 38, ["1442:36.4:7.2"] = 301,
+    ["1432:49.4:12.9"] = 163, ["1417:45.8:46.2"] = 338, ["1417:25.0:21.3"] = 246, ["1417:22.5:24.1"] = 99,
+}
+
 ns.VIAS = {
     -- Ironforge: the tunnel under the city to the Hall of Thanes quest givers
     ["1455:33.0:48.2"] = { -- Afadra Dunwall, from the top
@@ -132,6 +152,182 @@ ns.VIAS = {
     ["1455:32.2:44.5#2"] = { -- Thom Filch, from Afadra Dunwall
         { map = 1455, x = 33.79, y = 48.85 }, { map = 1455, x = 36.85, y = 50.61 },
         { map = 1455, x = 35.55, y = 48.03 },
+    },
+    -- Barrens -> Stonetalon for low levels: north along the road, over the
+    -- hills west of the Crossroads (away from the Horde guards), into
+    -- Stonetalon and up to the abandoned camp (recorded on foot, Cherita)
+    ["1442:40.6:52.4"] = {
+        { map = 1413, x = 46.37, y = 73.8 },
+        { map = 1413, x = 46.21, y = 72.49 },
+        { map = 1413, x = 46.11, y = 70.93 },
+        { map = 1413, x = 46.07, y = 69.36 },
+        { map = 1413, x = 46.01, y = 67.8 },
+        { map = 1413, x = 45.5, y = 66.52 },
+        { map = 1413, x = 45.43, y = 64.99 },
+        { map = 1413, x = 45.01, y = 63.55 },
+        { map = 1413, x = 44.72, y = 62.04 },
+        { map = 1413, x = 44.39, y = 60.55 },
+        { map = 1413, x = 44.08, y = 59.08 },
+        { map = 1413, x = 43.94, y = 57.52 },
+        { map = 1413, x = 43.77, y = 56.13 },
+        { map = 1413, x = 43.92, y = 54.71 },
+        { map = 1413, x = 44.11, y = 53.72 },
+        { map = 1413, x = 43.97, y = 52.25 },
+        { map = 1413, x = 43.79, y = 50.77 },
+        { map = 1413, x = 43.8, y = 49.2 },
+        { map = 1413, x = 44.09, y = 47.74 },
+        { map = 1413, x = 44.14, y = 46.17 },
+        { map = 1413, x = 44.28, y = 44.69 },
+        { map = 1413, x = 43.84, y = 43.4 },
+        { map = 1413, x = 43.78, y = 41.85 },
+        { map = 1413, x = 43.58, y = 40.34 },
+        { map = 1413, x = 43.23, y = 38.9 },
+        { map = 1413, x = 43.13, y = 38.65 },
+        { map = 1413, x = 43.13, y = 37.69 },
+        { map = 1413, x = 42.75, y = 36.31 },
+        { map = 1413, x = 42.42, y = 35.26 },
+        { map = 1413, x = 41.11, y = 35.73 },
+        { map = 1413, x = 40.4, y = 35.8, note = "Up onto the first plateau" },
+        { map = 1413, x = 39.77, y = 34.92 },
+        { map = 1413, x = 39.23, y = 33.82, note = "Jump down here" },
+        { map = 1413, x = 38.72, y = 32.89 },
+        { map = 1413, x = 38.61, y = 32.73, note = "A bit up again" },
+        { map = 1413, x = 37.77, y = 31.7, note = "Keep to the left ledge" },
+        { map = 1413, x = 37.8, y = 30.62, note = "Down here" },
+        { map = 1413, x = 38.17, y = 30.47, note = "Keep left" },
+        { map = 1413, x = 38.25, y = 29.99, note = "Down here - the hard part is done" },
+        { map = 1413, x = 38.09, y = 28.92 },
+        { map = 1413, x = 38.01, y = 28.69 },
+        { map = 1413, x = 37.22, y = 28.11 },
+        { map = 1413, x = 36.24, y = 27.6 },
+        { map = 1413, x = 35.34, y = 27.1 },
+        { map = 1442, x = 83.94, y = 96.55 },
+        { map = 1442, x = 81.86, y = 96.19 },
+        { map = 1442, x = 80.08, y = 94.34 },
+        { map = 1442, x = 78.15, y = 93.52 },
+        { map = 1442, x = 76.1, y = 92.5 },
+        { map = 1442, x = 74.21, y = 90.93 },
+        { map = 1442, x = 72.19, y = 89.94 },
+        { map = 1442, x = 70.24, y = 88.7 },
+        { map = 1442, x = 68.43, y = 86.92 },
+        { map = 1442, x = 66.45, y = 85.58 },
+        { map = 1442, x = 64.4, y = 84.47 },
+        { map = 1442, x = 62.36, y = 83.4 },
+        { map = 1442, x = 60.6, y = 81.53 },
+        { map = 1442, x = 59.99, y = 78.4 },
+        { map = 1442, x = 59.44, y = 75.26 },
+        { map = 1442, x = 59.22, y = 72.05 },
+        { map = 1442, x = 58.66, y = 68.88 },
+        { map = 1442, x = 57.5, y = 66.18 },
+        { map = 1442, x = 55.86, y = 64.1 },
+        { map = 1442, x = 53.95, y = 62.59 },
+        { map = 1442, x = 53.2, y = 59.66 },
+        { map = 1442, x = 52.63, y = 56.58 },
+        { map = 1442, x = 52.65, y = 53.43 },
+        { map = 1442, x = 51.49, y = 52.6 },
+        { map = 1442, x = 49.24, y = 54.15 },
+        { map = 1442, x = 47.09, y = 53.86 },
+        { map = 1442, x = 44.96, y = 53.62 },
+        { map = 1442, x = 42.83, y = 53.91 },
+        { map = 1442, x = 40.87, y = 52.62 },
+    },
+    -- the abandoned camp -> the Mound of Dirt
+    ["1442:39.6:49.8"] = {
+        { map = 1442, x = 40.76, y = 52.54 },
+        { map = 1442, x = 40.25, y = 50.91, note = "Keep right, down the ledge" },
+        { map = 1442, x = 39.6, y = 50.65, note = "Still keep right" },
+    },
+    -- the Mound of Dirt -> Stonetalon Peak flight master (Teloren)
+    ["1442:36.4:7.2"] = {
+        { map = 1442, x = 39.6, y = 49.84 },
+        { map = 1442, x = 37.76, y = 47.94 },
+        { map = 1442, x = 37.53, y = 46.11 },
+        { map = 1442, x = 38.13, y = 43.23 },
+        { map = 1442, x = 39.95, y = 42.63 },
+        { map = 1442, x = 42.76, y = 42.19 },
+        { map = 1442, x = 43.35, y = 41.74, note = "Watch out: Pridewing Patriarch (rare, level 25) roams here - keep your distance" },
+        { map = 1442, x = 45.4, y = 38.91 },
+        { map = 1442, x = 46.29, y = 36.04 },
+        { map = 1442, x = 46.68, y = 32.86 },
+        { map = 1442, x = 46.96, y = 29.74 },
+        { map = 1442, x = 46.48, y = 26.59 },
+        { map = 1442, x = 45.72, y = 23.56 },
+        { map = 1442, x = 44.95, y = 20.52 },
+        { map = 1442, x = 44.09, y = 17.51 },
+        { map = 1442, x = 42.4, y = 16 },
+        { map = 1442, x = 40.25, y = 15.63 },
+        { map = 1442, x = 38.34, y = 14.14 },
+        { map = 1442, x = 37.55, y = 11.13 },
+        { map = 1442, x = 36.65, y = 8.19 },
+    },
+    -- Thelsamar flight master -> the Eagle Figurine on the dam (on foot, Cherita)
+    ["1432:49.4:12.9"] = {
+        { map = 1432, x = 33.88, y = 50.84 },
+        { map = 1432, x = 36.94, y = 49.74 },
+        { map = 1432, x = 39.41, y = 45.57 },
+        { map = 1432, x = 38.86, y = 39.9 },
+        { map = 1432, x = 39.34, y = 34.16 },
+        { map = 1432, x = 39.99, y = 28.42 },
+        { map = 1432, x = 40.39, y = 22.69 },
+        { map = 1432, x = 40.29, y = 16.94 },
+        { map = 1432, x = 40.7, y = 13.33, note = "Go up onto the dam here" },
+        { map = 1432, x = 43.15, y = 10.92, note = "Right, along the top of the dam" },
+        { map = 1432, x = 44.81, y = 12.82 },
+        { map = 1432, x = 48.19, y = 14.17 },
+        { map = 1432, x = 49.08, y = 13.7, note = "Jump down onto the carved heads here" },
+    },
+    -- Wetlands graveyard (spirit healer) -> Refuge Pointe flight master (on foot, Cherita)
+    ["1417:45.8:46.2"] = {
+        { map = 1437, x = 49.37, y = 41.75 },
+        { map = 1437, x = 49.97, y = 38.61 },
+        { map = 1437, x = 49.52, y = 34.31 },
+        { map = 1437, x = 49.23, y = 31.5, note = "Crocodiles in the river here - cross quickly (not while weak from Resurrection Sickness)" },
+        { map = 1437, x = 49.38, y = 28.56 },
+        { map = 1437, x = 50.44, y = 25.06 },
+        { map = 1437, x = 50.87, y = 21.28 },
+        { map = 1437, x = 50.86, y = 17.42 },
+        { map = 1437, x = 50.9, y = 13.57 },
+        { map = 1437, x = 51.04, y = 9.73 },
+        { map = 1417, x = 45.39, y = 90.73 },
+        { map = 1417, x = 45.42, y = 89.26, note = "Turn left" },
+        { map = 1417, x = 44.11, y = 87.24 },
+        { map = 1417, x = 44.01, y = 84.97, note = "Stay on the road to keep safe" },
+        { map = 1417, x = 44.02, y = 82.82 },
+        { map = 1417, x = 44.48, y = 78.49 },
+        { map = 1417, x = 43.82, y = 74.37 },
+        { map = 1417, x = 42.83, y = 70.23 },
+        { map = 1417, x = 43.8, y = 66.16 },
+        { map = 1417, x = 44.5, y = 63.97 },
+        { map = 1417, x = 44.89, y = 59.7 },
+        { map = 1417, x = 44.2, y = 55.4 },
+        { map = 1417, x = 44.01, y = 50.97 },
+        { map = 1417, x = 44.91, y = 46.85 },
+    },
+    -- Refuge Pointe -> the cart below Thoradin's Wall (on foot, Cherita)
+    ["1417:25.0:21.3"] = {
+        { map = 1417, x = 45.69, y = 46.18 },
+        { map = 1417, x = 44.18, y = 49.4 },
+        { map = 1417, x = 43.11, y = 53.07 },
+        { map = 1417, x = 41.6, y = 54.75, note = "Stay on the road - spiders and raptors on both sides" },
+        { map = 1417, x = 37.8, y = 53.42 },
+        { map = 1417, x = 34.93, y = 52.26, note = "Watch out: the Forsaken Courier and four bodyguards (level 35) walk this road - get well off it and let them pass" },
+        { map = 1417, x = 31.98, y = 51.91 },
+        { map = 1417, x = 29.15, y = 50.66 },
+        { map = 1417, x = 26.47, y = 48.88 },
+        { map = 1417, x = 24.77, y = 45.29 },
+        { map = 1417, x = 23.28, y = 41.52 },
+        { map = 1417, x = 22.8, y = 39.46, note = "Stay on the road - spiders on the left, elementals on the right" },
+        { map = 1417, x = 22.79, y = 37.24 },
+        { map = 1417, x = 22.38, y = 32.88 },
+        { map = 1417, x = 22.17, y = 31.43, note = "Leave the road to the right here" },
+        { map = 1417, x = 22.72, y = 28.77 },
+        { map = 1417, x = 23.16, y = 27.58, note = "Careful: elementals on the right" },
+        { map = 1417, x = 24.13, y = 24.89 },
+    },
+    -- the cart -> up on Thoradin's Wall to the Messenger Bag
+    ["1417:22.5:24.1"] = {
+        { map = 1417, x = 25.0, y = 21.32, note = "Jump onto the barrel by the cart, then the right side rail of the cart - up it and left to the wooden ladder" },
+        { map = 1417, x = 23.2, y = 23.11, note = "Some jumping from here: up and along the wall" },
     },
 }
 

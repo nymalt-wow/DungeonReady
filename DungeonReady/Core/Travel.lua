@@ -32,9 +32,10 @@ local cand, candSince
 function T.NoteSpeed()
     if not GetUnitSpeed then return end
     if IsInInstance and IsInInstance() then cand = nil return end -- speeds are secret in there
-    if IsMounted and IsMounted() then ns.cdb.seenMounted = true end
     if (UnitOnTaxi and UnitOnTaxi("player")) or (IsSwimming and IsSwimming())
         or (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then cand = nil return end
+    -- (on a gryphon the game says mounted too: only after the taxi check)
+    if IsMounted and IsMounted() then ns.cdb.seenMounted = true end
     local _, run = GetUnitSpeed("player")
     if not run or ns.Secret(run) or run <= 0 then return end
     local now = GetTime()
@@ -79,9 +80,18 @@ end
 -- riding skill and a mount (or seen riding, or a travel form)
 function T.HasMount()
     if not ns.cdb then return false end
-    if (ns.cdb.travelSpeed or 0) > 9 or ns.cdb.seenMounted == true then return true end
+    if (ns.cdb.travelSpeed or 0) > 9 then return true end
     local skill = RidingSkill()
-    if not skill then return false end
+    -- seen on a mount: believed unless the game says there is no riding
+    -- skill (older versions also counted a flight on a gryphon)
+    -- (when the game does not tell the skill, an owned, usable mount must back it up)
+    if skill == nil then
+        if OwnMount() == true then return true end
+        ns.cdb.seenMounted = nil -- an old mark from a gryphon flight
+        return false
+    end
+    if ns.cdb.seenMounted == true and skill then return true end
+    if not skill then ns.cdb.seenMounted = nil return false end
     return OwnMount() ~= false
 end
 function T.Verb() return T.HasMount() and "Ride" or "Run" end
@@ -325,7 +335,27 @@ end
 -- Init
 ----------------------------------------------------------------------
 function T:Init()
-    ns:On("TAXIMAP_OPENED", function() C_Timer.After(0.2, OnTaxiMap) end)
+    ns:On("TAXIMAP_OPENED", function() C_Timer.After(0.2, OnTaxiMap); C_Timer.After(1.5, OnTaxiMap) end)
+    -- "New flight path discovered!": also when the flight map does not open
+    -- (or opens before the game counts the new one): the flight master by you
+    ns:On("UI_INFO_MESSAGE", function(_, msg)
+        local want = ERR_NEWTAXIPATH or "New flight path discovered!"
+        if type(msg) ~= "string" or ns.Secret(msg) or msg ~= want then return end
+        local me = G.PlayerPos()
+        if not me then return end
+        local best, bd
+        for id, f in pairs(FactionTable()) do
+            local p = G.Pos(f)
+            local d = p and p.cont == me.cont and G.Dist(me, p)
+            if d and d < 80 and (not bd or d < bd) then best, bd = id, d end
+        end
+        if best and not ns.cdb.known[best] then
+            ns.cdb.known[best] = true
+            ns.Print("learned the flight path at %s.", FactionTable()[best].name or "?")
+            if ns.Guide then ns.Guide.dirtyLegs = true end
+            ns.RequestUpdate(0.2)
+        end
+    end)
     -- speed and flight timer: once a second, also with the guide closed
     if CreateFrame then
         local watch, acc = CreateFrame("Frame"), 0
@@ -354,8 +384,11 @@ function T:Init()
     C_Timer.After(3, SeedAll)
     -- passes learned with a continent for a zone (older versions)
     local keep = {}
+    -- (and passes learned by falling off a cliff)
     for _, p in ipairs(ns.db.passes or {}) do
-        if G.IsZone(p.a) and G.IsZone(p.b) then keep[#keep + 1] = p end
+        if G.IsZone(p.a) and G.IsZone(p.b) and not (not p.name and T.BadPass(p.a, p.b, G.Pos(p))) then
+            keep[#keep + 1] = p
+        end
     end
     ns.db.passes = keep
     if C_Timer.NewTicker then
@@ -450,7 +483,7 @@ function T.Passes()
     for _, p in ipairs(learned) do
         local pos = G.Pos(p)
         if pos then
-            pos.isPass, pos.zA, pos.zB, pos.name = true, p.a, p.b, p.name
+            pos.isPass, pos.zA, pos.zB, pos.name, pos.gate = true, p.a, p.b, p.name, p.gate
             out[#out + 1] = pos
         end
     end
@@ -462,7 +495,7 @@ function T.Passes()
                 if PairKey(l.zA, l.zB) == PairKey(p.a, p.b) and G.Dist(l, pos) < 600 then replaced = true break end
             end
             if not replaced then
-                pos.isPass, pos.zA, pos.zB, pos.name = true, p.a, p.b, p.name
+                pos.isPass, pos.zA, pos.zB, pos.name, pos.gate = true, p.a, p.b, p.name, p.gate
                 out[#out + 1] = pos
             end
         end
@@ -470,8 +503,18 @@ function T.Passes()
     return out
 end
 
+-- a known non-pass (a cliff you fell down) near here?
+local function BadPass(a, b, pos)
+    for _, q in ipairs(ns.PASS_BAD or {}) do
+        local qp = G.Pos(q)
+        if PairKey(q.a, q.b) == PairKey(a, b) and qp and pos and G.Dist(qp, pos) < (q.r or 200) then return true end
+    end
+end
+T.BadPass = BadPass
+
 local function LearnPass(zA, zB, pos, name)
     if not (G.IsZone(zA) and G.IsZone(zB)) then return end -- a continent is no zone
+    if not name and BadPass(zA, zB, pos) then return end
     local x, y = G.MapPos(pos, zA)
     if not x then return end
     ns.db.passes = ns.db.passes or {}
@@ -626,6 +669,8 @@ function T.Sample()
         return
     end
     if UnitOnTaxi and UnitOnTaxi("player") then last, outside = nil, nil return end
+    -- falling (off a dam) or dead: no way you can walk
+    if (IsFalling and IsFalling()) or (UnitIsDead and UnitIsDead("player")) then last = nil return end
     local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local pos = G.PlayerPos()
     if not (map and pos) then return end
@@ -733,9 +778,16 @@ local function PortsAsNodes()
     return nodes, byKey
 end
 
+local CLOSE = 150 -- yards: this near the target, just walk there (over a zone line too)
 function T.Route(from, to, toName)
     if not (from and to) then return end
     local sp = Speed()
+    -- right by it (on a wall or a bridge on the border of two zones): no pass
+    if from.cont == to.cont and not to.cave and not to.isCave and G.Dist(from, to) < CLOSE then
+        from.name = from.name or "your position"
+        to.name = toName or to.name
+        return { { kind = "walk", from = from, to = to, seconds = G.Dist(from, to) / sp } }
+    end
     local nodes = { from, to }
     from.name = from.name or "your position"
     to.name = toName or to.name
@@ -954,6 +1006,7 @@ end
 -- a flight master you do not have, close to a walk of the trip (in the
 -- same zone): stop by and learn it - it saves the long ride next time
 local FP_DETOUR = 900 -- yards off the way you still go for a flight path
+local FP_EXTRA = 1500 -- yards more to walk in all: still worth it for a flight path
 local FP_TOWN = 250   -- the same in a zone above your level (a town by the way)
 local function SegOff(p, a, b)
     if not (p and a and b) or p.cont ~= a.cont or a.cont ~= b.cont then return math.huge end
@@ -1008,8 +1061,12 @@ function T.PickUpFlights(legs, Zones)
                 -- (in a zone above your level only a town's own flight
                 -- master, right by the way: Booty Bay, not across Stranglethorn)
                 local okZone = not T.Dangerous(fz) or off < FP_TOWN
-                if not used[f.id] and fz and zs[fz] and okZone and off < FP_DETOUR and (not best or off < best) then
-                    pick, best = f, off
+                -- or not far out of your way in all (a town's flight master
+                -- is safe also in a zone above your level: Refuge Pointe)
+                local extra = G.Dist(l.from, f) + G.Dist(f, l.to) - G.Dist(l.from, l.to)
+                local ok = (okZone and off < FP_DETOUR) or extra < FP_EXTRA
+                if not used[f.id] and fz and zs[fz] and ok and (not best or extra < best) then
+                    pick, best = f, extra
                 end
             end
         end
@@ -1022,6 +1079,49 @@ function T.PickUpFlights(legs, Zones)
         end
     end
     return out
+end
+
+-- Leaving an area for somewhere far, with a flight master of your faction
+-- in it that you do not have: worth the walk up first? Returns the flight
+-- master, about how long the walk is, and whether to hearth from there.
+local LEAVE_FAR = 3000   -- yards: the next place is this far (or on another continent)
+local LEAVE_FP = 4000    -- yards: the flight master is at most this far from you
+function T.LeaveFlightTip(me, target, legs)
+    if not (me and target and T.FlightsLearned()) or ns.db.learnFlights == false then return end
+    if target.cont == me.cont and G.Dist(me, target) < LEAVE_FAR then return end
+    local zone = G.ZoneAt(me)
+    if not zone then return end
+    local best, bd
+    for id, f in pairs(FactionTable()) do
+        if not ns.cdb.known[id] then
+            local p = G.Pos(f)
+            local d = p and p.cont == me.cont and G.Dist(me, p)
+            if d and d < LEAVE_FP and G.ZoneAt(p) == zone and not T.Dangerous(zone) and (not bd or d < bd) then
+                best, bd = { id = id, map = p.map, x = p.x, y = p.y, name = f.name, npc = T.FlightNpc(id),
+                    learn = true, isFlight = true }, d
+            end
+        end
+    end
+    if not best then return end
+    for _, l in ipairs(legs or {}) do
+        if (l.to and l.to.id == best.id) or (l.from and l.from.id == best.id) then return end
+    end
+    -- how long: a recorded way up there (from about here), else a guess
+    local secs
+    local fpPos = G.Pos(best)
+    for key, s in pairs(ns.VIA_SECS or {}) do
+        local m, x, y = key:match("^(%d+):([%d%.]+):([%d%.]+)")
+        local kp = m and G.Pos({ map = tonumber(m), x = tonumber(x), y = tonumber(y) })
+        local first = ns.VIAS[key] and ns.VIAS[key][1]
+        local fp1 = first and G.Pos(first)
+        if kp and fp1 and G.Dist(kp, fpPos) < 60 and G.Dist(me, fp1) < 250 then
+            secs = s * 7 / math.max(7, Speed()) + G.Dist(me, fp1) / Speed()
+        end
+    end
+    secs = secs or bd * 1.4 / Speed()
+    best.seconds = secs
+    best.hearth = T.HearthReady()
+    return best
 end
 
 function T.Duration(sec)
@@ -1042,6 +1142,11 @@ function T.LegText(l)
     elseif l.kind == "walk" and l.to.isFlight then
         return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
             l.to.name or "?", G.ZoneName(l.to.map), G.Coords(l.to))
+    elseif l.kind == "walk" and l.to.isPass and l.to.gate then
+        -- a city gate is no pass: in or out of the city
+        local inCity = G.ZoneOf(l.from.map) == l.to.zA
+        return ("%s %s the gates of |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(T.Verb(), inCity and "out through" or "to",
+            l.to.gate, G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.isPass then
         local into, out = l.into, l.out
         if not into then
@@ -1081,6 +1186,9 @@ end
 
 -- /dr route: how the trip to the current step was worked out (for fixing)
 function T.DebugRoute()
+    ns.Print("mount: riding skill %s, own mount %s, seen mounted %s, speed %.1f -> %s",
+        tostring(RidingSkill()), tostring(OwnMount()), tostring(ns.cdb.seenMounted),
+        ns.cdb.travelSpeed or 0, T.HasMount() and "has a mount" or "on foot")
     local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
     if not legs or #legs == 0 then ns.Print("route: no legs.") return end
     local Z, W = T._zones, T._walkCost

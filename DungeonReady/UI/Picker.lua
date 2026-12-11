@@ -296,6 +296,7 @@ function P:Refresh()
                     if d.extra and a.status ~= "done" then
                         info = ("%d of %d quests in the chain · %d steps"):format(a.mainDone, a.main, a.steps)
                             .. (d.reward and ("\n|cff9d9d9dReward: " .. d.reward .. "|r") or "")
+                            .. (d.duration and ("\n|cff9d9d9dTakes " .. d.duration .. "|r") or "")
                     elseif a.status == "done" then
                         info = ("All %d %squests done"):format(a.main, d.extra and "" or "dungeon ")
                     else
@@ -342,7 +343,9 @@ function P:Refresh()
                             shown = shown + 1
                         end
                     end
-                    local hgt = 56 + shown * 14
+                    -- (an extra's card has more lines of info: reward, how long)
+                    local more = math.max(0, (c.info:GetStringHeight() or 14) - 28)
+                    local hgt = 56 + more + shown * 14
                     c:SetSize(W - 38, hgt)
                     c:ClearAllPoints()
                     c:SetPoint("TOPLEFT", 0, -y)
