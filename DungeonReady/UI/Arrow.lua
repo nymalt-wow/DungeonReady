@@ -2,6 +2,7 @@ local _, ns = ...
 local A = {}
 ns.Arrow = A
 ns:RegisterModule(A)
+A._tag = "arrow"
 local G = ns.Geo
 
 ----------------------------------------------------------------------
@@ -128,7 +129,16 @@ function A.Set(map, x, y, title, radius)
     local pos = G.Pos({ map = map, x = x, y = y })
     if not pos then A.Clear() return end
     target = { pos = pos, title = title, map = map, x = x, y = y, radius = radius }
-    frame.name:SetText(title or "")
+    -- keep it short over the arrow: cut at a word, at most about 48 letters
+    -- (colour codes and the grey part in brackets are not counted)
+    local t = title or ""
+    local plain = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if #plain > 52 then
+        plain = plain:gsub("%s*%(.-%)%s*$", "")
+        if #plain > 52 then plain = plain:sub(1, 48):gsub("%s+%S*$", "") .. "..." end
+        t = plain
+    end
+    frame.name:SetText(t)
     if A.Wanted() then frame:Show() else frame:Hide() end
     A.Update()
     A.UpdatePins()
@@ -327,11 +337,11 @@ function A:Init()
     local driver, acc = CreateFrame("Frame"), 0
     driver:SetScript("OnUpdate", function(_, el)
         -- the minimap mark every frame, so it sticks to the ground as you move
-        if target or (miniPin and miniPin:IsShown()) then MiniPin() end
+        if target or (miniPin and miniPin:IsShown()) then ns.Safe("minimap pin", MiniPin) end
         acc = acc + el
         if acc < 0.1 then return end
         acc = 0
-        if target or (mapPin and mapPin:IsShown()) or (miniPin and miniPin:IsShown()) then A.UpdatePins() end
+        if target or (mapPin and mapPin:IsShown()) or (miniPin and miniPin:IsShown()) then ns.Safe("map pins", A.UpdatePins) end
     end)
     for _, ev in ipairs({ "MINIMAP_UPDATE_ZOOM", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD" }) do
         ns:On(ev, function() if not checking then pcall(CheckMinimapIndoors) end; checking = false end)

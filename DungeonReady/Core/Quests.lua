@@ -2,6 +2,7 @@ local _, ns = ...
 local Q = {}
 ns.Quests = Q
 ns:RegisterModule(Q)
+Q._tag = "quests"
 
 ----------------------------------------------------------------------
 -- Quest state from the game.
@@ -55,11 +56,13 @@ local function Invalidate() log = nil; wipe(completedCache) end
 -- when the quest was handed in / taken, and what NPCs said since
 ----------------------------------------------------------------------
 local turnedAt, acceptedAt, said = {}, {}, {}
-local waitTicker
+local waitTicker, waitUntil
 local function WaitTick()
+    waitUntil = GetTime() + 90
     if waitTicker or not (C_Timer and C_Timer.NewTicker) then return end
     waitTicker = C_Timer.NewTicker(1, function()
         ns.RequestUpdate(0)
+        if GetTime() > (waitUntil or 0) then waitTicker:Cancel(); waitTicker = nil return end
         local busy = false
         for _, t in pairs(turnedAt) do if GetTime() - t < 120 then busy = true end end
         for _, t in pairs(acceptedAt) do if GetTime() - t < 120 then busy = true end end
@@ -84,15 +87,50 @@ function Q.WaitLeft(s)
     return left
 end
 
+----------------------------------------------------------------------
+-- A step that says what to choose in a talk ("share your far sight"):
+-- chosen for you when you talk to that NPC on that step (Shift: you choose)
+----------------------------------------------------------------------
+local function GossipOptions()
+    if C_GossipInfo and C_GossipInfo.GetOptions then return C_GossipInfo.GetOptions() or {} end
+    return {}
+end
+
+local function AutoGossip()
+    if ns.db.autoGossip == false or (IsShiftKeyDown and IsShiftKeyDown()) then return end
+    local e = ns.Planner and ns.Planner.Current and ns.Planner.Current()
+    if not (e and e.gossip) then return end
+    local npc = e.npcKey and ns.NPCS[e.npcKey]
+    local name = UnitName and UnitName("npc")
+    if npc and (ns.Secret(name) or name ~= npc.name) then return end
+    local want = e.gossip:lower()
+    for _, o in ipairs(GossipOptions()) do
+        local text = o.name
+        if type(text) == "string" and not ns.Secret(text) and text:lower():find(want, 1, true) then
+            if o.gossipOptionID and C_GossipInfo.SelectOption then
+                C_GossipInfo.SelectOption(o.gossipOptionID)
+            elseif o.orderIndex and C_GossipInfo.SelectOptionByIndex then
+                C_GossipInfo.SelectOptionByIndex(o.orderIndex)
+            end
+            ns.Print("chose \"%s\" for you (hold Shift to choose yourself).", text)
+            return
+        end
+    end
+end
+
 function Q:Init()
+    ns:On("GOSSIP_SHOW", function() C_Timer.After(0.05, function() ns.Safe("auto gossip", AutoGossip) end) end)
     for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "UNIT_QUEST_LOG_CHANGED" }) do
         ns:On(e, function() Invalidate(); ns.RequestUpdate(0.4) end)
     end
-    ns:On("QUEST_TURNED_IN", function(q) if type(q) == "number" then turnedAt[q] = GetTime(); WaitTick() end end)
+    -- (only quests with a wait in the guide start the second-by-second count)
+    ns:On("QUEST_TURNED_IN", function(q)
+        if type(q) == "number" then turnedAt[q] = GetTime(); if ns.waitQuests and ns.waitQuests[q] then WaitTick() end end
+    end)
     -- classic gives (log index, quest id), newer clients only the id
     ns:On("QUEST_ACCEPTED", function(a, b)
         local q = (type(b) == "number" and b > 0) and b or a
-        if type(q) == "number" then acceptedAt[q] = GetTime(); WaitTick() end
+        if type(q) == "number" then acceptedAt[q] = GetTime(); if ns.waitQuests and ns.waitQuests[q] then WaitTick() end end
     end)
     ns:On("CHAT_MSG_MONSTER_SAY", function(text, who)
         pcall(function()

@@ -2,6 +2,7 @@ local _, ns = ...
 local P = {}
 ns.Planner = P
 ns:RegisterModule(P)
+P._tag = "planner"
 local G, Q, T = ns.Geo, ns.Quests, ns.Travel
 
 ----------------------------------------------------------------------
@@ -51,7 +52,10 @@ end
 local function StepPlace(s)
     local d = s.dungeon
     if s.indoor then return INSIDE end -- Wowhead: done inside the instance
-    if s.map and s.x then return Place(s.map, s.x, s.y, s.where or (s.text and s.text:match("^[^:(]+")) or nil) end
+    if s.map and s.x then
+        local n = Npc(s.npcKey)
+        return Place(s.map, s.x, s.y, s.where or (n and n.name) or (s.text and s.text:match("^[^:(]+")) or nil)
+    end
     local n = Npc(s.npcKey)
     if n then
         if n.map and n.x then return Place(n.map, n.x, n.y, n.name) end

@@ -2,6 +2,7 @@ local _, ns = ...
 local T = {}
 ns.Travel = T
 ns:RegisterModule(T)
+T._tag = "travel"
 local G = ns.Geo
 
 ----------------------------------------------------------------------

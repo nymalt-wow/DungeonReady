@@ -2,6 +2,7 @@ local _, ns = ...
 local H = {}
 ns.TaxiHint = H
 ns:RegisterModule(H)
+H._tag = "taxihint"
 
 ----------------------------------------------------------------------
 -- On the flight map: a bouncing arrow and a glow on the flight master the

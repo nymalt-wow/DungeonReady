@@ -2,6 +2,7 @@ local _, ns = ...
 local O = {}
 ns.Options = O
 ns:RegisterModule(O)
+O._tag = "options"
 
 ----------------------------------------------------------------------
 -- Settings page: Options > AddOns > Dungeon Ready (also /dr options).
@@ -229,6 +230,7 @@ local function Build()
     Check("markNpc", "Mark the NPC you're looking for", "An arrow over its nameplate when it's close.")
     Stepper("raidMarker", "Raid marker from the Target button", Range(1, 8, 1), MarkerLabel)
     Check("alertSound", "Sound and chat message when it's close")
+    Check("autoGossip", "Choose quest talk options for me", "When a step says what to choose in a talk (hold Shift to choose yourself).")
 
     Heading("Planning")
     Check("includeOptional", "Include optional quests", "Long attunement chains and rare book drops.")

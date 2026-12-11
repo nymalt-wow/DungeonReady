@@ -2,6 +2,7 @@ local _, ns = ...
 local GD = {}
 ns.Guide = GD
 ns:RegisterModule(GD)
+GD._tag = "guide"
 local UI, G, T, Q, PL = ns.UI, ns.Geo, ns.Travel, ns.Quests, ns.Planner
 local C = UI.C
 
@@ -441,7 +442,7 @@ local function Build()
         acc = acc + el
         if acc < 1 then return end
         acc = 0
-        GD:Tick()
+        ns.Safe("guide tick", GD.Tick, GD)
     end)
 end
 
@@ -1030,20 +1031,37 @@ end
 local NET_ON = 15     -- yards: this close to a path, you are on it
 local NET_LINK = 12   -- yards: points (and targets) this close are one place
 local OPEN_ON = 40    -- yards: on a way in open country (you never walk it exactly)
+local OPEN_ENTRY = 160 -- yards: further off such a way: still walk over to it
 local OPEN_JOIN = 80  -- yards: off a way in open country: walk to the best point ahead
+local netCache, netSig
+local function NetSig(db)
+    local n, sig = 0, 0
+    for k, list in pairs(db) do n = n + 1; sig = sig + #list + #k end
+    return n .. ":" .. sig
+end
+local BuildWayNet
 local function WayNet()
+    local sig = NetSig(ns.db.vias or {})
+    if not netCache or netSig ~= sig then
+        netCache, netSig = { BuildWayNet() }, sig
+        GD.toGoal = {}
+    end
+    return netCache[1], netCache[2], netCache[3]
+end
+
+function BuildWayNet()
     local db, seed = ns.db.vias or {}, ns.VIAS or {}
     local keys = {}
     for k in pairs(seed) do keys[k] = true end
     for k in pairs(db) do keys[k] = true end
     local nodes, edges = {}, {}
     local rid, starts, inFrom = 0, {}, {}
-    local open
+    local open, label
     local function Node(v, kind)
         local pos = G.Pos(v)
         if not pos then return end
         nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y, note = v.note }, kind = kind,
-            route = rid, open = open }
+            route = rid, open = open, label = label }
         return #nodes
     end
     local function Edge(a, b, both)
@@ -1057,12 +1075,15 @@ local function WayNet()
             rid = rid + 1
             starts[rid] = BaseKey(k)
             open = (ns.VIA_OPEN or {})[BaseKey(k)] or (ns.VIA_OPEN or {})[k] or nil
+            label = (ns.VIA_LABEL or {})[k] or (ns.VIA_LABEL or {})[BaseKey(k)]
             local prev
+            local both = (ns.VIA_BOTH or {})[k] or nil
             for j, v in ipairs(list) do
-                local i = Node(v, j == 1 and "start" or "mid"); Edge(prev, i); prev = i
+                local i = Node(v, j == 1 and "start" or "mid"); Edge(prev, i, both); prev = i
             end
             local m, x, y = (BaseKey(k) or ""):match("^(%d+):([%d%.]+):([%d%.]+)")
-            if m then Edge(prev, Node({ map = tonumber(m), x = tonumber(x), y = tonumber(y) }, "goal")) end
+            -- (a branch that "joins" another way ends on it, not at the target)
+            if m and not list.joins then Edge(prev, Node({ map = tonumber(m), x = tonumber(x), y = tonumber(y) }, "goal"), both) end
         end
     end
     -- a way in from outside: a start that is not at another way's target
@@ -1082,6 +1103,38 @@ local function WayNet()
         end
     end
     return nodes, edges, inFrom -- inFrom[target key]: it has a way in from outside
+end
+
+-- how far it is from every point of the net to the goal (walking the ways
+-- forward; backward ten times dearer), worked out once per goal
+local function ToGoal(goal)
+    local nodes, edges = WayNet()
+    GD.toGoal = GD.toGoal or {}
+    local key = ("%d:%.1f:%.1f"):format(goal.cont or 0, goal.wx or 0, goal.wy or 0)
+    if GD.toGoal[key] then return GD.toGoal[key] end
+    local radj = {}
+    local function R(to, from, c) radj[to] = radj[to] or {}; radj[to][#radj[to] + 1] = { from, c } end
+    for _, e in ipairs(edges) do
+        R(e[2], e[1], e[3])                      -- walk a -> b
+        R(e[1], e[2], e[3] * (e[4] and 1 or 10)) -- walk b -> a
+    end
+    local dist, done = {}, {}
+    for i, n in ipairs(nodes) do
+        local d = G.Dist(n.pos, goal)
+        if d <= NET_LINK then dist[i] = d end
+    end
+    while true do
+        local u, best
+        for k, d in pairs(dist) do if not done[k] and (not best or d < best) then u, best = k, d end end
+        if not u then break end
+        done[u] = true
+        for _, l in ipairs(radj[u] or {}) do
+            local v, c = l[1], l[2]
+            if not done[v] and (not dist[v] or best + c < dist[v]) then dist[v] = best + c end
+        end
+    end
+    GD.toGoal[key] = dist
+    return dist
 end
 
 -- the way through the net from you to the goal: list of points, and how far
@@ -1122,11 +1175,12 @@ local function NetPath(me, goal)
             end
         end
     end
-    -- off a way in open country, but near it: straight to any point of it.
-    -- The search then takes the one with the least left to walk: always one
-    -- ahead, never one you have passed (cutting a corner is fine)
-    for i, n in ipairs(on and {} or nodes) do
-        if n.open and n.pos.cont == me.cont then
+    -- near a way in open country (on it or not): straight to any point of it
+    -- close by. The search then takes the one with the least left to walk:
+    -- always one ahead, never one you have passed - and once you are past
+    -- what the way goes round, a shortcut on (not along its edge)
+    for i, n in ipairs(nodes) do
+        if n.open and n.kind ~= "goal" and n.pos.cont == me.cont then
             local d = G.Dist(me, n.pos)
             if d <= OPEN_JOIN then
                 on = true
@@ -1168,9 +1222,10 @@ GD.NetPath = NetPath
 local function NetEntry(me, goal)
     local nodes = WayNet()
     local best, bestCost
-    for _, n in ipairs(nodes) do
+    local toGoal = ToGoal(goal)
+    for i, n in ipairs(nodes) do
         if n.entry and n.pos.cont == me.cont then
-            local _, d = NetPath(n.pos, goal)
+            local d = toGoal[i]
             if d then
                 local c = G.Dist(me, n.pos) + d
                 if not bestCost or c < bestCost then best, bestCost = n, c end
@@ -1181,10 +1236,20 @@ local function NetEntry(me, goal)
 end
 GD.NetEntry = NetEntry
 
+-- what the arrow says on a way with a name ("Around Gol'Bolar Quarry to
+-- Earthseer Farsen"); a name with %s puts the target there itself
+local function LabelText(label, target)
+    if label:find("%s", 1, true) then return label:format(target) end
+    return ("%s to %s"):format(label, target)
+end
+
+local VIA_CLOSE = 20 -- yards: right by the target - no way to follow
 local function ViaTarget(p)
     local routes = GD.Routes(p)
     local me = G.PlayerPos()
     if not me then return end
+    local here = G.Pos(p)
+    if here and here.cont == me.cont and G.Dist(me, here) < VIA_CLOSE then return end
     -- on the net of ways already: follow it, whatever way it was made for
     local goalPos = G.Pos(p)
     local path = goalPos and G.Dist(me, goalPos) > VIA_REACH and NetPath(me, goalPos)
@@ -1192,12 +1257,35 @@ local function ViaTarget(p)
         for i, n in ipairs(path) do
             -- in open country a point is passed a bit sooner (you rarely hit it)
             if G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
-                local name = ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path)
+                local name = n.label and LabelText(n.label, p.name or "the target")
+                    or ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path)
                 if n.v.note then name = n.v.note .. "  |cff9d9d9d(" .. name .. ")|r" end
                 return n.pos, { map = n.v.map, x = n.v.x, y = n.v.y, via = true, name = name }
             end
         end
         return -- at the last point: the target itself
+    end
+    -- a bit off a way in open country (more than OPEN_JOIN): walk to the
+    -- nearest good point of it - not across what it goes around (only
+    -- points close by count, so never one on the far side of a quarry)
+    if goalPos then
+        local best, bestCost
+        local toGoal = ToGoal(goalPos)
+        for i, n in ipairs((WayNet())) do
+            if n.open and n.kind ~= "goal" and n.pos.cont == me.cont then
+                local d = G.Dist(me, n.pos)
+                if d <= OPEN_ENTRY then
+                    local rest = toGoal[i]
+                    if rest and (not bestCost or d + rest < bestCost) then best, bestCost = n, d + rest end
+                end
+            end
+        end
+        if best and bestCost < G.Dist(me, goalPos) * 3 then
+            local name = best.label and LabelText(best.label, p.name or "the target")
+                or ("Way to %s"):format(p.name or "the target")
+            if best.v.note then name = best.v.note .. "  |cff9d9d9d(" .. name .. ")|r" end
+            return best.pos, { map = best.v.map, x = best.v.x, y = best.v.y, via = true, name = name }
+        end
     end
     if #routes == 0 then return end
     -- not on the net: in by the nearest way in (not down to where one of
@@ -1267,6 +1355,7 @@ local function ViaTarget(p)
     return G.Pos(v), { map = v.map, x = v.x, y = v.y, via = true,
         name = ("Way to %s (%d/%d)"):format(p.name or "the target", n + 1, #list) }
 end
+GD.ViaTarget = ViaTarget
 
 function GD.TargetPosForTest(e) return TargetPos(e) end
 function GD.ResetVias() wipe(viaStep); wipe(viaActive) end

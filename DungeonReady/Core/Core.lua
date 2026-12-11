@@ -1,9 +1,66 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.61"
+ns.VERSION = "0.11.75"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
 _G["BINDING_NAME_CLICK DungeonReadyTargetButton:LeftButton"] = "Target and mark the quest NPC"
+
+----------------------------------------------------------------------
+-- Errors and slow work: kept in the saved settings (db.errors, db.slow)
+-- so they can be read after a reload. Each error is shown once; one that
+-- keeps coming back turns that part off until the next reload, so the
+-- game never chokes on a flood of the same error.
+----------------------------------------------------------------------
+local errCount, broken, warned = {}, {}, {}
+local MAX_REPEAT = 25
+local SLOW_MS = 40
+local function LogError(tag, err)
+    err = tostring(err)
+    local key = tag .. ": " .. err
+    errCount[key] = (errCount[key] or 0) + 1
+    local db = ns.db
+    if db then
+        db.errors = db.errors or {}
+        local e = db.errors[key]
+        if not e then
+            local n = 0; for _ in pairs(db.errors) do n = n + 1 end
+            if n < 30 then
+                e = { first = date and date("%Y-%m-%d %H:%M:%S") or "", version = ns.VERSION, count = 0,
+                      stack = debugstack and debugstack(3, 12, 0) or nil }
+                db.errors[key] = e
+            end
+        end
+        if e then e.count = e.count + 1; e.last = date and date("%Y-%m-%d %H:%M:%S") or "" end
+    end
+    if errCount[key] == 1 then geterrorhandler()(err) end
+    if errCount[key] >= MAX_REPEAT and not broken[tag] then
+        broken[tag] = true
+        ns.Print("|cffff6060a part of the addon (%s) kept failing and is off until /reload.|r", tag)
+    end
+end
+ns.LogError = LogError
+
+-- call fn safely: errors logged (see above), slow calls noted
+function ns.Safe(tag, fn, ...)
+    if broken[tag] then return end
+    local t0 = debugprofilestop and debugprofilestop()
+    local ok, err = pcall(fn, ...)
+    if not ok then LogError(tag, err) end
+    if t0 then
+        local ms = debugprofilestop() - t0
+        if ms > SLOW_MS and ns.db then
+            ns.db.slow = ns.db.slow or {}
+            local sl = ns.db.slow[tag] or { count = 0, max = 0 }
+            sl.count, sl.max, sl.version = sl.count + 1, math.max(sl.max, ms), ns.VERSION
+            ns.db.slow[tag] = sl
+            if ms > 250 and not warned[tag] then
+                warned[tag] = true
+                ns.Print("|cffff9050%s took %d ms (noted for the developer).|r", tag, ms)
+            end
+        end
+    end
+    return ok, err
+end
 
 ----------------------------------------------------------------------
 -- Event bus
@@ -17,9 +74,8 @@ function ns:On(event, fn)
     table.insert(handlers[event], fn)
 end
 bus:SetScript("OnEvent", function(_, event, ...)
-    for _, fn in ipairs(handlers[event]) do
-        local ok, err = pcall(fn, ...)
-        if not ok then geterrorhandler()(err) end
+    for i, fn in ipairs(handlers[event]) do
+        ns.Safe(event .. "#" .. i, fn, ...)
     end
 end)
 
@@ -67,6 +123,7 @@ local DB_DEFAULTS = {
     dungeonMode = "fold",   -- guide inside a dungeon: "open" | "fold" | "hide"
     warnEnter = true,       -- warn when you go in with quests missing
     markNpc = true,         -- nameplate arrow on the NPC you look for
+    autoGossip = true,      -- choose the talk option a quest step needs
     raidMarker = 4,         -- set by the Target button (1 star ... 8 skull)
     alertSound = true,      -- sound + chat line when that NPC is close
     includeOptional = false,-- long chains and rare drops in the route too
@@ -119,11 +176,8 @@ function ns.RequestUpdate(delay)
 end
 
 function ns.Update()
-    for _, m in ipairs(ns.modules) do
-        if m.Refresh then
-            local ok, err = pcall(m.Refresh, m)
-            if not ok then geterrorhandler()(err) end
-        end
+    for i, m in ipairs(ns.modules) do
+        if m.Refresh then ns.Safe("refresh " .. (m._tag or ("module " .. i)), m.Refresh, m) end
     end
 end
 
@@ -217,10 +271,7 @@ ns:On("ADDON_LOADED", function(name)
         C_Timer.After(8, function() ns.Print("type |cffe8b04a/dr|r (or click the minimap button) to choose your dungeons.") end)
     end
     for _, m in ipairs(ns.modules) do
-        if m.Init then
-            local ok, err = pcall(m.Init, m)
-            if not ok then geterrorhandler()(err) end
-        end
+        if m.Init then ns.Safe("init " .. (m._tag or "module"), m.Init, m) end
     end
 end)
 
@@ -335,6 +386,21 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Arrow.Toggle()
     elseif msg == "plates" then
         ns.Marker.TogglePlates()
+    elseif msg == "errors" then
+        local n = 0
+        for k, e in pairs(ns.db.errors or {}) do n = n + 1; ns.Print("%dx %s", e.count or 0, k) end
+        for k, sl in pairs(ns.db.slow or {}) do ns.Print("slow: %s %dx, max %d ms", k, sl.count, sl.max) end
+        if n == 0 then ns.Print("no errors noted.") end
+    elseif msg == "errors clear" then
+        ns.db.errors, ns.db.slow = nil, nil
+        ns.Print("error notes cleared.")
+    elseif msg == "popup reset" then
+        ns.ItemPopup.ResetPosition()
+        ns.Print("the quest item window is back in the middle of the screen.")
+    elseif msg == "popup" then
+        ns.db.itemPopup = ns.db.itemPopup == false
+        ns.Print("window for items that start a quest: %s", ns.db.itemPopup and "on" or "off")
+        ns.ItemPopup.Check()
     elseif msg == "here" then
         ns.Travel.PrintHere()
     elseif msg == "group" then

@@ -85,6 +85,17 @@ ns.VIA_OPEN = {
     ["1436:44.4:92.4"] = true, ["1434:27.6:76.7"] = true, ["1434:27.5:77.8"] = true,
     ["1442:40.6:52.4"] = true, ["1442:39.6:49.8"] = true, ["1442:36.4:7.2"] = true,
     ["1432:49.4:12.9"] = true, ["1417:45.8:46.2"] = true, ["1417:25.0:21.3"] = true,
+    ["1426:77.6:61.3"] = true, ["1426:64.9:58.5"] = true, ["1426:64.9:58.5#2"] = true,
+    ["1426:64.9:58.5#3"] = true,
+}
+-- what a way is, for the arrow ("Around Gol'Bolar Quarry to Earthseer Farsen")
+-- ways you walk either way (a ring round a hill, a path up and down)
+ns.VIA_BOTH = { ["1426:64.9:58.5#3"] = true, ["1426:64.9:58.5#4"] = true }
+ns.VIA_LABEL = {
+    ["1426:77.6:61.3"] = "Around Gol'Bolar Quarry", ["1426:64.9:58.5"] = "Around Gol'Bolar Quarry",
+    ["1426:64.9:58.5#2"] = "Around Gol'Bolar Quarry",
+    ["1426:64.9:58.5#3"] = "Round the hill to the path up to %s",
+    ["1426:64.9:58.5#4"] = "Up the path to %s",
 }
 -- how long a way takes on foot (recorded, pauses taken out), seconds
 ns.VIA_SECS = {
@@ -328,6 +339,100 @@ ns.VIAS = {
     ["1417:22.5:24.1"] = {
         { map = 1417, x = 25.0, y = 21.32, note = "Jump onto the barrel by the cart, then the right side rail of the cart - up it and left to the wooden ladder" },
         { map = 1417, x = 23.2, y = 23.11, note = "Some jumping from here: up and along the wall" },
+    },
+    -- Hall of the Thanes: around Gol'Bolar Quarry on the north side to the Dark Iron spies (no way past on the south side)
+    ["1426:77.6:61.3"] = {
+        { map = 1426, x = 66.34, y = 57.45 },
+        { map = 1426, x = 66.75, y = 57.16 },
+        { map = 1426, x = 67.09, y = 55.99 },
+        { map = 1426, x = 67.38, y = 54.84 },
+        { map = 1426, x = 67.72, y = 53.81 },
+        { map = 1426, x = 68.19, y = 53.35 },
+        { map = 1426, x = 68.62, y = 52.92 },
+        { map = 1426, x = 68.99, y = 52.79 },
+        { map = 1426, x = 69.57, y = 53.23 },
+        { map = 1426, x = 69.93, y = 53.43 },
+        { map = 1426, x = 70.25, y = 53.87 },
+        { map = 1426, x = 70.58, y = 54.39 },
+        { map = 1426, x = 70.92, y = 54.92 },
+        { map = 1426, x = 71.26, y = 55.41 },
+        { map = 1426, x = 71.6, y = 55.91 },
+        { map = 1426, x = 71.9, y = 56.58 },
+        { map = 1426, x = 71.98, y = 57.45 },
+        { map = 1426, x = 72.1, y = 58.67 },
+        { map = 1426, x = 74.5, y = 59.6 },
+    },
+    -- ... and back around the quarry to turn in
+    -- (from the south-east corner of the quarry, where the south side is
+    -- blocked: up to the way round - a second way to the same place)
+    ["1426:64.9:58.5#2"] = { joins = true,
+        { map = 1426, x = 70.11, y = 60.98 },
+        { map = 1426, x = 71.06, y = 60.47 },
+        { map = 1426, x = 71.72, y = 60.11 },
+        { map = 1426, x = 72.1, y = 58.67 },
+    },
+    ["1426:64.9:58.5"] = { joins = true, -- (ends on the ring round Farsen's hill)
+        { map = 1426, x = 77.6, y = 61.3 },
+        { map = 1426, x = 74.5, y = 59.6 },
+        { map = 1426, x = 72.1, y = 58.67 },
+        { map = 1426, x = 71.98, y = 57.45 },
+        { map = 1426, x = 71.9, y = 56.58 },
+        { map = 1426, x = 71.6, y = 55.91 },
+        { map = 1426, x = 71.26, y = 55.41 },
+        { map = 1426, x = 70.92, y = 54.92 },
+        { map = 1426, x = 70.58, y = 54.39 },
+        { map = 1426, x = 70.25, y = 53.87 },
+        { map = 1426, x = 69.93, y = 53.43 },
+        { map = 1426, x = 69.57, y = 53.23 },
+        { map = 1426, x = 68.99, y = 52.79 },
+        { map = 1426, x = 68.62, y = 52.92 },
+        { map = 1426, x = 68.19, y = 53.35 },
+        { map = 1426, x = 67.72, y = 53.81 },
+        { map = 1426, x = 67.38, y = 54.84 },
+        { map = 1426, x = 67.09, y = 55.99 },
+        { map = 1426, x = 66.75, y = 57.16 },
+        { map = 1426, x = 66.34, y = 57.45 },
+    },
+    -- the ring round the foot of Earthseer Farsen's hill (walked both ways;
+    -- the arrow takes the shorter side to the path up)
+    ["1426:64.9:58.5#3"] = { joins = true,
+        { map = 1426, x = 66.64, y = 54.8 },
+        { map = 1426, x = 66.22, y = 54.71 },
+        { map = 1426, x = 65.87, y = 54.65 },
+        { map = 1426, x = 65.46, y = 54.64 },
+        { map = 1426, x = 65.01, y = 54.75 },
+        { map = 1426, x = 64.6, y = 55.01 },
+        { map = 1426, x = 64.29, y = 55.44 },
+        { map = 1426, x = 63.82, y = 56.13 },
+        { map = 1426, x = 63.59, y = 56.54 },
+        { map = 1426, x = 63.44, y = 57.07 },
+        { map = 1426, x = 63.38, y = 57.63 },
+        { map = 1426, x = 63.33, y = 58.18 },
+        { map = 1426, x = 63.31, y = 58.48 },
+        { map = 1426, x = 63.34, y = 58.74 },
+        { map = 1426, x = 63.44, y = 59.01 },
+        { map = 1426, x = 63.6, y = 59.09 },
+        { map = 1426, x = 63.83, y = 59.2 },
+        { map = 1426, x = 63.94, y = 59.25 },
+        { map = 1426, x = 64.17, y = 59.34 },
+        { map = 1426, x = 64.39, y = 59.55 },
+        { map = 1426, x = 64.94, y = 59.39 },
+        { map = 1426, x = 65.2, y = 59.23 },
+        { map = 1426, x = 65.37, y = 59.08 },
+        { map = 1426, x = 65.6, y = 58.81 },
+        { map = 1426, x = 65.73, y = 58.61 },
+        { map = 1426, x = 66.09, y = 58.13 },
+        { map = 1426, x = 66.25, y = 57.86 },
+        { map = 1426, x = 66.34, y = 57.45 },
+        { map = 1426, x = 66.52, y = 56.76 },
+        { map = 1426, x = 66.57, y = 56.37 },
+        { map = 1426, x = 66.58, y = 55.56 },
+        { map = 1426, x = 66.58, y = 55.01 },
+        { map = 1426, x = 66.64, y = 54.8 },
+    },
+    -- the one path up the hill to Farsen
+    ["1426:64.9:58.5#4"] = {
+        { map = 1426, x = 63.94, y = 59.25, note = "The path up to Earthseer Farsen starts here" },
     },
 }
 

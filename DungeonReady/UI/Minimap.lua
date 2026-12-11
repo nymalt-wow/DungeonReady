@@ -2,6 +2,7 @@ local _, ns = ...
 local M = {}
 ns.MinimapButton = M
 ns:RegisterModule(M)
+M._tag = "minimap"
 
 ----------------------------------------------------------------------
 -- Minimap button: left click = dungeons, right click = guide. Drag it.

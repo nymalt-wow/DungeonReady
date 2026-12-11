@@ -2,6 +2,7 @@ local _, ns = ...
 local P = {}
 ns.Picker = P
 ns:RegisterModule(P)
+P._tag = "picker"
 local UI = ns.UI
 local C = UI.C
 

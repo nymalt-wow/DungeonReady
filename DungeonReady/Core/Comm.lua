@@ -2,6 +2,7 @@ local _, ns = ...
 local C = {}
 ns.Comm = C
 ns:RegisterModule(C)
+C._tag = "comm"
 
 ----------------------------------------------------------------------
 -- Sharing between players who have Dungeon Ready. Hidden addon messages:

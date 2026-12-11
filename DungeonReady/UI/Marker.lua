@@ -2,6 +2,7 @@ local _, ns = ...
 local M = {}
 ns.Marker = M
 ns:RegisterModule(M)
+M._tag = "marker"
 
 ----------------------------------------------------------------------
 -- Finding the NPC of the current step in the world.

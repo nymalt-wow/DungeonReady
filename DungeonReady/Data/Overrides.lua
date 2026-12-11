@@ -10,6 +10,12 @@ local _, ns = ...
 --   add    = { KEY = { titles = { [q] = "name" }, steps = { ... } } }
 --            quests the source data does not have (new in Forever)
 ----------------------------------------------------------------------
+-- buffs from a quest you sit through and may end yourself (a vision you
+-- cannot move in): a button to end it ("Farsen's Far Sight")
+ns.CANCEL_AURAS = {
+    ["Farsen's Far Sight"] = "Seen enough? The quest is done when the vision starts.",
+}
+
 local FIX = {
     -- clearer texts (the source data only says the container): by the text
     texts = {
@@ -27,7 +33,7 @@ local FIX = {
     },
     steps = {},
     levels = {
-        [98423] = { 16, 9 },
+        [98423] = { 16, 9 }, [96392] = { 15, 13 },
         [2439] = { 47, 40 }, [2440] = { 47, 40 },
         [2963] = { 50, 45 }, [2965] = { 50, 45 },
     },
@@ -35,6 +41,7 @@ local FIX = {
     prereqs = {
         [2439] = { 2279 }, [2440] = { 2280 },
         [2963] = { 2439 }, [2965] = { 2440 },
+        [96392] = { 96391 },
     },
     -- steps you wait at: the quest giver does something first.
     -- wait = { on = "turnin" of quest `after` | "accept" of this quest,
@@ -54,8 +61,15 @@ local FIX = {
     },
     add = {
         THANES = {
-            titles = { [98423] = "The Treaty of Understanding" },
+            titles = { [98423] = "The Treaty of Understanding", [96392] = "Farsen's Watch" },
             steps = {
+                -- Farsen gives this with Old Ironforge Incursion: a vision you
+                -- get by talking to him (not in the source data)
+                { faction = "Alliance", map = 1426, npcKey = "n264936", quest = 96392, type = "accept", x = 64.9, y = 58.5 },
+                { faction = "Alliance", map = 1426, npcKey = "n264936", quest = 96392, type = "do", x = 64.9, y = 58.5,
+                  text = "Talk to Earthseer Farsen again and choose \"Earthseer, please share your far sight with me\"",
+                  gossip = "share your far sight" },
+                { faction = "Alliance", map = 1426, npcKey = "n264936", quest = 96392, type = "turnin", x = 64.9, y = 58.5 },
                 -- a stone tablet behind one of the vault doors in the last
                 -- room (Reliquary of Kings, where Durgen Dirgehammer is)
                 { faction = "Alliance", indoor = true, afterBoss = true, quest = 98423, type = "accept",
@@ -113,6 +127,9 @@ function ns.ApplyOverrides()
     for key, list in pairs(FIX.waits) do
         local d = ns.dungeons[key]
         for _, w in ipairs(list) do
+            ns.waitQuests = ns.waitQuests or {}
+            ns.waitQuests[w.wait.after or w.quest] = true
+            ns.waitQuests[w.quest] = true
             for _, st in ipairs(d and d.steps or {}) do
                 if st.quest == w.quest and st.type == w.type then st.wait = w.wait end
             end
