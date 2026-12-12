@@ -274,6 +274,69 @@ function IP.CheckAura()
     aura:Show()
 end
 
+----------------------------------------------------------------------
+-- The way on starts with your hearthstone: a button for it on the screen
+-- (also a secure button: a click uses the item). X hides it for this trip.
+----------------------------------------------------------------------
+local hearth, hearthBtn, hearthDismissed
+local function BuildHearth()
+    hearth = CreateFrame("Frame", "DungeonReadyHearthPopup", UIParent)
+    hearth:SetSize(280, 74)
+    hearth:SetFrameStrata("DIALOG")
+    UI.Backdrop(hearth)
+    hearth:SetMovable(true)
+    hearth:SetClampedToScreen(true)
+    local p = ns.db.hearthPopupPos
+    if p then hearth:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else hearth:SetPoint("TOP", UIParent, "TOP", 0, -160) end
+    hearth:EnableMouse(true)
+    hearth:RegisterForDrag("LeftButton")
+    hearth:SetScript("OnDragStart", function() hearth:StartMoving() end)
+    hearth:SetScript("OnDragStop", function()
+        hearth:StopMovingOrSizing()
+        local a, _, b, x, y = hearth:GetPoint()
+        ns.db.hearthPopupPos = { a, b, x, y }
+    end)
+    hearth.icon = hearth:CreateTexture(nil, "ARTWORK")
+    hearth.icon:SetSize(28, 28)
+    hearth.icon:SetPoint("TOPLEFT", 12, -10)
+    hearth.text = UI.Text(hearth, 12, C.goldL)
+    hearth.text:SetPoint("LEFT", hearth.icon, "RIGHT", 8, 0)
+    hearth.text:SetPoint("RIGHT", -28, 0)
+    local close = CreateFrame("Button", nil, hearth, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function()
+        hearthDismissed = hearth.key
+        if not InCombatLockdown() then hearth:Hide() end
+    end)
+    hearthBtn = CreateFrame("Button", "DungeonReadyHearthPopupButton", hearth, "SecureActionButtonTemplate,UIPanelButtonTemplate")
+    hearthBtn:SetSize(150, 22)
+    hearthBtn:SetPoint("BOTTOM", 0, 10)
+    hearthBtn:RegisterForClicks("AnyUp", "AnyDown")
+    hearthBtn:SetAttribute("type", "item")
+    hearthBtn:SetAttribute("item", "item:6948")
+    hearthBtn:SetText("Use Hearthstone")
+    hearth:Hide()
+end
+
+function IP.CheckHearth()
+    if InCombatLockdown() then return end
+    local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
+    local first = legs and legs[1]
+    local want = ns.db.hearthPopup ~= false and first and first.kind == "hearth"
+        and ns.Travel.HearthReady() and not UnitOnTaxi("player")
+    local key = want and ((first.to and first.to.name or "?") .. ">" .. tostring(legs[#legs] and legs[#legs].to and legs[#legs].to.name))
+    if not want or key == hearthDismissed then
+        if hearth then hearth:Hide() end
+        return
+    end
+    if not hearth then BuildHearth() end
+    hearth.key = key
+    local icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(6948)) or (GetItemIcon and GetItemIcon(6948))
+    hearth.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_Rune_01")
+    hearth.text:SetText(("Quicker: use your Hearthstone (%s)"):format(first.to and first.to.name or "?"))
+    hearth:Show()
+end
+
 function IP:Init()
     ns:On("UNIT_AURA", function(unit) if unit == "player" then IP.CheckAura() end end)
     ns:On("PLAYER_REGEN_ENABLED", function() IP.CheckAura() end)
@@ -288,5 +351,5 @@ end
 
 -- when the trip changes (a dungeon picked): look again
 function IP:Refresh()
-    if not InCombatLockdown() then IP.Check() end
+    if not InCombatLockdown() then IP.Check(); IP.CheckHearth() end
 end

@@ -231,6 +231,7 @@ local function Build()
     Stepper("raidMarker", "Raid marker from the Target button", Range(1, 8, 1), MarkerLabel)
     Check("alertSound", "Sound and chat message when it's close")
     Check("autoGossip", "Choose quest talk options for me", "When a step says what to choose in a talk (hold Shift to choose yourself).")
+    Check("hearthPopup", "Hearthstone button when it is the quickest way", "A button on the screen when the way on starts with your hearthstone.")
 
     Heading("Planning")
     Check("includeOptional", "Include optional quests", "Long attunement chains and rare book drops.")

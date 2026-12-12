@@ -65,6 +65,7 @@ ns.PASSES = {
 -- learned near one of these is dropped
 ns.PASS_BAD = {
     { a = 1432, b = 1437, map = 1432, x = 48.7, y = 10.4, r = 200 }, -- off the Stonewrought Dam
+    { a = 1436, b = 1434, map = 1436, x = 45.0, y = 98.5, r = 400 }, -- swimming along the coast to Booty Bay (that is the swim, not a pass)
 }
 
 -- Cave entrances written by hand (used until you have walked in yourself)
@@ -102,6 +103,10 @@ ns.VIA_SECS = {
     ["1442:40.6:52.4"] = 1054, ["1442:39.6:49.8"] = 38, ["1442:36.4:7.2"] = 301,
     ["1432:49.4:12.9"] = 163, ["1417:45.8:46.2"] = 338, ["1417:25.0:21.3"] = 246, ["1417:22.5:24.1"] = 99,
 }
+
+-- ways deep below the ground you walk on (by the start of their key): only
+-- followed when you came in along them, never when you walk over them
+ns.VIA_DEEP = { "1455:" }
 
 ns.VIAS = {
     -- Ironforge: the tunnel under the city to the Hall of Thanes quest givers

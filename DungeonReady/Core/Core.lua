@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.75"
+ns.VERSION = "0.11.80"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -124,6 +124,7 @@ local DB_DEFAULTS = {
     warnEnter = true,       -- warn when you go in with quests missing
     markNpc = true,         -- nameplate arrow on the NPC you look for
     autoGossip = true,      -- choose the talk option a quest step needs
+    hearthPopup = true,     -- a hearthstone button when it is the quickest way
     raidMarker = 4,         -- set by the Target button (1 star ... 8 skull)
     alertSound = true,      -- sound + chat line when that NPC is close
     includeOptional = false,-- long chains and rare drops in the route too

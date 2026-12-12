@@ -999,8 +999,10 @@ function GD.Vias(p) local r = GD.Routes(p)[1]; if r then return r.list, r.key en
 -- above or below you), else straight
 function GD.WalkDist(from, p)
     local straight = G.Dist(from, G.Pos(p) or {})
-    local _, viaNet = GD.NetPath(from, G.Pos(p))
-    if viaNet then return viaNet end
+    GD.netPathProbe = true -- (not you walking: leave the deep-way track alone)
+    local ok, _, viaNet = pcall(GD.NetPath, from, G.Pos(p))
+    GD.netPathProbe = nil
+    if ok and viaNet then return viaNet end
     local best
     for _, r in ipairs(GD.Routes(p)) do
         local pts = {}
@@ -1033,6 +1035,14 @@ local NET_LINK = 12   -- yards: points (and targets) this close are one place
 local OPEN_ON = 40    -- yards: on a way in open country (you never walk it exactly)
 local OPEN_ENTRY = 160 -- yards: further off such a way: still walk over to it
 local OPEN_JOIN = 80  -- yards: off a way in open country: walk to the best point ahead
+-- ways deep below where you walk (the tunnel under Ironforge): walking
+-- over them up in the city must not count as being on them
+local function DeepKey(k)
+    for _, prefix in ipairs(ns.VIA_DEEP or {}) do
+        if k:sub(1, #prefix) == prefix then return true end
+    end
+end
+
 local netCache, netSig
 local function NetSig(db)
     local n, sig = 0, 0
@@ -1056,12 +1066,12 @@ function BuildWayNet()
     for k in pairs(db) do keys[k] = true end
     local nodes, edges = {}, {}
     local rid, starts, inFrom = 0, {}, {}
-    local open, label
+    local open, label, deep
     local function Node(v, kind)
         local pos = G.Pos(v)
         if not pos then return end
         nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y, note = v.note }, kind = kind,
-            route = rid, open = open, label = label }
+            route = rid, open = open, label = label, deep = deep }
         return #nodes
     end
     local function Edge(a, b, both)
@@ -1076,6 +1086,7 @@ function BuildWayNet()
             starts[rid] = BaseKey(k)
             open = (ns.VIA_OPEN or {})[BaseKey(k)] or (ns.VIA_OPEN or {})[k] or nil
             label = (ns.VIA_LABEL or {})[k] or (ns.VIA_LABEL or {})[BaseKey(k)]
+            deep = DeepKey(k)
             local prev
             local both = (ns.VIA_BOTH or {})[k] or nil
             for j, v in ipairs(list) do
@@ -1153,11 +1164,22 @@ local function NetPath(me, goal)
     end
     for _, e in ipairs(edges) do Link(e[1], e[2], e[3], not e[4] and BACK or 1) end
     local START, GOAL = 0, -1
-    -- you: on a path when you stand by a stretch of it
+    -- you: on a path when you stand by a stretch of it. A stretch deep below
+    -- counts only when you came along the way to it (from its top, or from
+    -- the stretch you were on a moment ago) - not when you walk over it
     local on = false
+    local track = GD.deepTrack
+    if track and GetTime() - track.t > 15 then track = nil end
+    local nowDeep = {}
+    local function DeepOK(e)
+        local a, b = nodes[e[1]], nodes[e[2]]
+        if not (a.deep or b.deep) then return true end
+        if (a.kind == "start" and a.entry) or (b.kind == "start" and b.entry) then return true end
+        return track and (track.nodes[e[1]] or track.nodes[e[2]]) and true or false
+    end
     for _, e in ipairs(edges) do
         local A, B = nodes[e[1]].pos, nodes[e[2]].pos
-        if A.cont == me.cont and B.cont == me.cont then
+        if A.cont == me.cont and B.cont == me.cont and DeepOK(e) then
             local ax, ay, bx, by = A.wx, A.wy, B.wx, B.wy
             local dx, dy = bx - ax, by - ay
             local L2 = dx * dx + dy * dy
@@ -1167,6 +1189,7 @@ local function NetPath(me, goal)
             local openEdge = nodes[e[1]].open and nodes[e[2]].open
             if off <= (openEdge and OPEN_ON or NET_ON) then
                 on = true
+                if nodes[e[1]].deep or nodes[e[2]].deep then nowDeep[e[1]] = true; nowDeep[e[2]] = true end
                 -- back toward the start of a one-way stretch costs more too
                 adj[START] = adj[START] or {}
                 local toA, toB = off + t * e[3], off + (1 - t) * e[3]
@@ -1188,6 +1211,16 @@ local function NetPath(me, goal)
                 table.insert(adj[START], { i, d, d })
             end
         end
+    end
+    -- remember where in the deep ways you are (and the points next to it)
+    if next(nowDeep) and not GD.netPathProbe then
+        local near = {}
+        for i in pairs(nowDeep) do near[i] = true end
+        for _, e in ipairs(edges) do
+            if nowDeep[e[1]] then near[e[2]] = true end
+            if nowDeep[e[2]] then near[e[1]] = true end
+        end
+        GD.deepTrack = { t = GetTime(), nodes = near }
     end
     if not on then return end
     local reach = false
@@ -1297,7 +1330,10 @@ local function ViaTarget(p)
     for _, r in ipairs(routes) do if inFrom[BaseKey(r.key)] then down = true end end
     if goalPos and down then
         local entry, cost = NetEntry(me, goalPos)
-        if entry and cost < G.Dist(me, goalPos) * 3 then
+        -- (a target deep below: always by the way in, never straight down)
+        local deepGoal = false
+        for _, r in ipairs(routes) do if DeepKey(r.key) then deepGoal = true end end
+        if entry and (deepGoal or cost < G.Dist(me, goalPos) * 3) then
             return entry.pos, { map = entry.v.map, x = entry.v.x, y = entry.v.y, via = true,
                 name = ("Way to %s (the way in)"):format(p.name or "the target") }
         end

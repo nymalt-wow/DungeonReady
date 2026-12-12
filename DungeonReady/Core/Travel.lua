@@ -439,12 +439,15 @@ for _, p in ipairs(NEXT) do
 end
 -- the level a zone starts at: riding through a zone far above your level
 -- means dying on the way, so the route goes round it (or over it)
+-- the level you can walk through a zone at fairly safely: the middle of its
+-- level range, not the bottom (Duskwood starts at 18, but its roads are
+-- full of level 20-30 worgen and undead)
 local ZONE_LEVEL = {
-    [1434] = 30, [1431] = 18, [1437] = 20, [1424] = 20, [1417] = 30, [1418] = 35,
-    [1427] = 43, [1428] = 50, [1435] = 35, [1419] = 45, [1430] = 55, [1425] = 40,
-    [1422] = 51, [1423] = 53, [1416] = 30, [1433] = 15, [1421] = 10,
-    [1442] = 15, [1443] = 30, [1444] = 40, [1441] = 25, [1446] = 40, [1449] = 48,
-    [1451] = 55, [1448] = 48, [1452] = 55, [1447] = 45, [1440] = 18, [1445] = 35,
+    [1434] = 37, [1431] = 24, [1437] = 25, [1424] = 25, [1417] = 35, [1418] = 40,
+    [1427] = 47, [1428] = 55, [1435] = 39, [1419] = 50, [1430] = 58, [1425] = 45,
+    [1422] = 55, [1423] = 57, [1416] = 35, [1433] = 20, [1421] = 15,
+    [1442] = 20, [1443] = 35, [1444] = 45, [1441] = 30, [1446] = 45, [1449] = 52,
+    [1451] = 57, [1448] = 51, [1452] = 57, [1447] = 52, [1440] = 24, [1445] = 40,
 }
 local DANGER = 8   -- how much worse a dangerous zone is to cross
 local DANGER_GAP = 4 -- levels below the zone you can still get through
@@ -671,7 +674,9 @@ function T.Sample()
     end
     if UnitOnTaxi and UnitOnTaxi("player") then last, outside = nil, nil return end
     -- falling (off a dam) or dead: no way you can walk
-    if (IsFalling and IsFalling()) or (UnitIsDead and UnitIsDead("player")) then last = nil return end
+    -- falling (off a dam), swimming (along a coast) or dead: no way you walk
+    if (IsFalling and IsFalling()) or (IsSwimming and IsSwimming())
+        or (UnitIsDead and UnitIsDead("player")) then last = nil return end
     local map = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     local pos = G.PlayerPos()
     if not (map and pos) then return end
@@ -862,7 +867,10 @@ function T.Route(from, to, toName)
             local b1, b2 = Zones(b)
             local bad = 0
             for _, z in ipairs({ a1, a2, b1, b2 }) do if T.Dangerous(z) then bad = 1 end end
-            if bad > 0 and not (b.isFlight or a.isFlight) then c = c * DANGER end
+            -- (only a few steps in a town to its flight master are let off -
+            -- not a long walk through the zone to it: Booty Bay at level 16)
+            local short = G.Dist(a, b) < 300
+            if bad > 0 and not (short and (b.isFlight or a.isFlight)) then c = c * DANGER end
         end
         if b == to and caveEnt and a ~= caveEnt then return c * 4 end
         local a1, a2 = Zones(a)
