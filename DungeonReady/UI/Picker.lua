@@ -86,6 +86,9 @@ local function Card(i)
         if ns.cdb.ignored[key] then return end
         ns.cdb.selected[key] = not ns.cdb.selected[key] or nil
         P:Refresh()
+        -- an optional part of this dungeon you have not been asked about
+        local ask = ns.OPTION_ASK and ns.OPTION_ASK[key]
+        if ns.cdb.selected[key] and ask then P.AskOption(key, ask) end
     end)
     c:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(C.gold[1], C.gold[2], C.gold[3], 0.6) end)
     c:SetScript("OnLeave", function(self) P.Paint(self) end)
@@ -387,4 +390,33 @@ function P:Init()
     Build()
     -- open again after /reload or login if it was open
     if ns.cdb.pickerShown then C_Timer.After(1, function() frame:Show() end) end
+end
+
+-- "Zul'Farrak: also get the Mallet of Zul'Farrak?" - once per character
+function P.AskOption(key, ask)
+    ns.cdb.optionAsked = ns.cdb.optionAsked or {}
+    if ns.cdb.optionAsked[key] or not StaticPopupDialogs or not StaticPopup_Show then return end
+    -- (you have it already: nothing to ask)
+    if ask.haveItem and ns.Quests.HasItem(ask.haveItem) then ns.cdb.optionAsked[key] = true return end
+    StaticPopupDialogs.DUNGEONREADY_OPTION = {
+        text = "%s", button1 = YES or "Yes", button2 = NO or "No",
+        OnAccept = function(_, data)
+            ns.cdb.includeQuest[data.quest] = true
+            ns.Planner:Replan(); ns.RequestUpdate(0)
+        end,
+        OnCancel = function(_, data) ns.cdb.includeQuest[data.quest] = nil end,
+        timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+    }
+    ns.cdb.optionAsked[key] = true
+    StaticPopup_Show("DUNGEONREADY_OPTION", ask.text, nil, { quest = ask.quest })
+end
+
+-- a dungeon chosen before its question existed (or before a /reload): ask
+-- once, a moment after you log in, out of combat
+function P.AskPending()
+    if InCombatLockdown and InCombatLockdown() then return end
+    ns.cdb.optionAsked = ns.cdb.optionAsked or {}
+    for key, ask in pairs(ns.OPTION_ASK or {}) do
+        if ns.cdb.selected[key] and not ns.cdb.optionAsked[key] then P.AskOption(key, ask) return end
+    end
 end

@@ -49,12 +49,25 @@ local function EntranceCont(d)
     return d._econt
 end
 
+-- a place name from a step's text: "Go to: Search the Altar of Zul" is the
+-- Altar of Zul (not "Go to"); "Pocket Litter (in a box)" is Pocket Litter
+local function TextPlace(t)
+    if not t then return end
+    t = t:gsub("^Go to:%s*", ""):gsub("^Go to%s+", "")
+        :gsub("^Search the ", ""):gsub("^Search ", ""):gsub("^Explore the ", ""):gsub("^Explore ", "")
+        :gsub("^Find the ", ""):gsub("^Find ", "")
+    local name = t:match("^[^:(]+")
+    name = name and name:gsub("%s+$", "")
+    if name and name ~= "" then return name end
+end
+P.TextPlace = TextPlace
+
 local function StepPlace(s)
     local d = s.dungeon
     if s.indoor then return INSIDE end -- Wowhead: done inside the instance
     if s.map and s.x then
         local n = Npc(s.npcKey)
-        return Place(s.map, s.x, s.y, s.where or (n and n.name) or (s.text and s.text:match("^[^:(]+")) or nil)
+        return Place(s.map, s.x, s.y, s.where or (n and n.name) or TextPlace(s.text) or nil)
     end
     local n = Npc(s.npcKey)
     if n then
@@ -739,7 +752,10 @@ function P.HereFirst(route, here, canon, inSet)
     local before, front, dist = {}, {}, {}
     local Walk = ns.Guide and ns.Guide.WalkDist
     for _, n in ipairs(route) do
-        local d = n._pos and (Walk and Walk(here, n._pos) or G.Dist(here, n._pos))
+        -- (the way you walk is never shorter than straight: only a step close
+        -- by straight needs the slower look along the ways)
+        local d = n._pos and G.Dist(here, n._pos)
+        if d and d < HERE and Walk then d = Walk(here, n._pos) or d end
         dist[n] = d
         local near = d and not n.inside and n.type ~= "enter" and d < HERE
         local free = near
@@ -768,6 +784,7 @@ function P.HereFirst(route, here, canon, inSet)
 end
 
 local MAX_EVALS = 8000
+local SEARCH_MS = 40 -- milliseconds at most for a better order
 
 function P.Improve(route, here, canon, inSet, flights)
     -- units: single outdoor steps, or a dungeon run
@@ -857,6 +874,13 @@ function P.Improve(route, here, canon, inSet, flights)
     local start = best
     local cand = {}
     local evals, improved = 0, true
+    -- (a time limit too: with a long plan - two dungeons, ~100 stops - the
+    -- search must not freeze the game; a good order early is good enough)
+    local clock = debugprofilestop or function() return os.clock() * 1000 end
+    local t0 = clock()
+    local function OutOfTime() return evals % 200 == 0 and clock() - t0 > SEARCH_MS end
+    local n
+    local function Put(u) n = n + 1; cand[n] = u end
     while improved and evals < MAX_EVALS do
         improved = false
         for len = 1, 3 do
@@ -864,9 +888,9 @@ function P.Improve(route, here, canon, inSet, flights)
                 for b = fixed, #units - len do
                     if b ~= a - 1 and (b < a or b >= a + len) then
                         evals = evals + 1
+                        if OutOfTime() then evals = MAX_EVALS break end
                         -- units[a..a+len-1] moved after position b (filled in place, no new tables)
-                        local n = 0
-                        local function Put(u) n = n + 1; cand[n] = u end
+                        n = 0
                         if b < a then
                             for k = 1, b do Put(units[k]) end
                             for k = a, a + len - 1 do Put(units[k]) end
@@ -908,6 +932,7 @@ function P:Replan()
         end
     end
     P.route, P.warnings, P.doneBefore = BuildRoute(P.Selected(), level)
+    if ns.cdb.sideTrip and P.BuildSide then P.BuildSide() end
     P.planLevel = level
     P.plannedAt = GetTime()
     ns.RequestUpdate(0)
@@ -978,11 +1003,18 @@ function P:Refresh()
     end
 end
 
+-- you came into another zone (or off the tram, out of a portal): the plan
+-- is made again from where you are now, if the next stop is not just here -
+-- you took the tram to Stormwind instead of flying from Ironforge, so what
+-- is in Stormwind comes first now (the guide follows you, it does not hold
+-- on to the first plan)
+local MOVED_REPLAN = 120 -- seconds to the next stop
 local function CheckFar()
+    if UnitOnTaxi and UnitOnTaxi("player") then return end
     local cur = P.Current()
     local target = cur and cur.place and G.Pos(cur.place)
     local me = G.PlayerPos()
-    if target and me and T.Estimate(me, target) > 600 then AutoReplan("far") end
+    if target and me and T.Estimate(me, target) > MOVED_REPLAN then AutoReplan("moved") end
 end
 
 ----------------------------------------------------------------------
@@ -1049,7 +1081,356 @@ function P.EntryDone(e)
     return Q.StepDone(e)
 end
 
+----------------------------------------------------------------------
+-- A side trip: the quests of a dungeon you have not chosen that start
+-- where you are (Wailing Caverns in Ratchet). Picked up now - and done
+-- as far as they go out in the world - before the plan goes on. What is
+-- left is in the dungeon, for when you choose it later.
+--   ns.cdb.sideTrip = { key = "WC", quests = { [q] = true } }
+----------------------------------------------------------------------
+-- the steps of those quests out in the world, up to the first one inside
+function P.SideSteps(d, quests)
+    P.Assess(d)
+    -- (a step by the entrance counts as the dungeon part too: mobs of the
+    -- instance are often put at its entrance in the data - Mad Magglish)
+    local de = ns.Entrance and ns.Entrance(d)
+    local ep = de and G.Pos(de)
+    local function AtDungeon(s)
+        if s.inside then return true end
+        local p = s.place and G.Pos(s.place)
+        return ep and p and s.type == "do" and p.cont == ep.cont and G.Dist(p, ep) < 300
+    end
+    local out, stopped = {}, {}
+    -- (one you cannot take yet - what it needs is not done and not in the
+    -- trip: left out, also from a trip started before this was checked)
+    -- (round after round: a quest left out takes along what needs it -
+    -- no Gryphon Master Talonaxe, so no Rhapsody Shindigger either)
+    local changed = true
+    while changed do
+        changed = false
+        for q in pairs(quests) do
+            if not stopped[q] then
+                for _, pre in ipairs(Q.Prereqs(q)) do
+                    if type(pre) == "number" and Q.State(pre) < 3 and (not quests[pre] or stopped[pre]) then
+                        stopped[q] = true; changed = true
+                        break
+                    end
+                end
+                if not stopped[q] and ns.Questie.IsDoable(q) == false then
+                    local listed = false
+                    for _, pre in ipairs(Q.Prereqs(q)) do if quests[pre] and not stopped[pre] then listed = true end end
+                    if not listed then stopped[q] = true; changed = true end
+                end
+            end
+        end
+    end
+    for _, s in ipairs(d.steps) do
+        local q = s.quest
+        if q and quests[q] and not stopped[q] and ns.StepVisible(s) then
+            if AtDungeon(s) then stopped[q] = true
+            elseif not Q.StepDone(s) then out[#out + 1] = s end
+        end
+    end
+    return out
+end
+
+-- does the quest have something to do in the dungeon?
+function P.SideInside(d, q)
+    local n = 0
+    for _, s in ipairs(d.steps) do
+        if s.quest == q and ns.StepVisible(s) and not s.inside then n = n + 1 end
+    end
+    return #P.SideSteps(d, { [q] = true }) < n or (function()
+        for _, s in ipairs(d.steps) do if s.quest == q and s.inside then return true end end
+        return false
+    end)()
+end
+
+-- the side trip in order: a step after the steps of its quest before it,
+-- otherwise the closest next
+local function BuildSide()
+    P.side = nil
+    local st = ns.cdb.sideTrip
+    local d = st and ns.dungeons[st.key]
+    if not d then ns.cdb.sideTrip = nil return end
+    local steps = P.SideSteps(d, st.quests or {})
+    if #steps == 0 then ns.cdb.sideTrip = nil return end
+    local cur = G.PlayerPos and G.PlayerPos()
+    local left, out, pos = {}, {}, {}
+    for _, s in ipairs(steps) do left[#left + 1] = s; pos[s] = s.place and G.Pos(s.place) end
+    local nextOf = {} -- quest -> the first of its steps not placed yet
+    local inSide = {}
+    for _, s in ipairs(steps) do inSide[s] = true end
+    local function DepsOK(s)
+        -- (a step it waits for in this trip comes first: Smart Drinks
+        -- after Raptor Horns is handed in)
+        for _, dep in ipairs(s.deps or {}) do
+            if inSide[dep] then return false end
+        end
+        return true
+    end
+    while #left > 0 do
+        wipe(nextOf)
+        for _, s in ipairs(left) do if not nextOf[s.quest] then nextOf[s.quest] = s end end
+        local best, bestD, bestI
+        for i, s in ipairs(left) do
+            if nextOf[s.quest] == s and DepsOK(s) then
+                local p = pos[s]
+                local dd = (cur and p and p.cont == cur.cont) and G.Dist(cur, p) or 1e6
+                if not bestD or dd < bestD then best, bestD, bestI = s, dd, i end
+            end
+        end
+        if not best then best, bestI = left[1], 1 end -- (a loop: data order)
+        table.remove(left, bestI)
+        inSide[best] = nil
+        out[#out + 1] = best
+        cur = pos[best] or cur
+    end
+    P.side = out
+    P.sideDungeon = d
+end
+P.BuildSide = BuildSide
+
+-- quests of a dungeon you have not chosen that you can pick up right
+-- where you are (a quest giver within 150 yd; then every pick-up of that
+-- dungeon within 300 yd comes along). The closest such dungeon:
+--   returns d, { { s = accept step, d = yards, inside = has a dungeon part } }
+local SIDE_NEAR, SIDE_TOWN = 150, 300
+function P.SideOffer(me)
+    if not me then return end
+    -- (where every pick-up is does not change: found once; then only the
+    -- dungeons with one near you are looked at closer - checking all of
+    -- them every few seconds was slow)
+    if not P.sideIndex then
+        P.sideIndex = {}
+        for _, key in ipairs(ns.dungeonOrder) do
+            local d = ns.dungeons[key]
+            if d and not d.extra then P.Assess(d) end -- (gives the steps their places)
+            for _, s in ipairs(d and not d.extra and d.steps or {}) do
+                local p = s.type == "accept" and not s.inside and s.place and G.Pos(s.place)
+                if p then P.sideIndex[#P.sideIndex + 1] = { d = d, pos = p } end
+            end
+        end
+    end
+    local nearKeys = {}
+    for _, it in ipairs(P.sideIndex) do
+        if it.pos.cont == me.cont and not nearKeys[it.d.key] and G.Dist(me, it.pos) <= SIDE_TOWN then nearKeys[it.d.key] = true end
+    end
+    if not next(nearKeys) then return end
+    local level = UnitLevel("player") or 1
+    local bestD, bestList, bestDist
+    for _, key in ipairs(ns.dungeonOrder) do
+        local d = ns.dungeons[key]
+        if d and nearKeys[key] and not d.extra and not ns.cdb.selected[key] and not ns.cdb.ignored[key] then
+            local a = P.Assess(d)
+            if a.status == "ready" or a.status == "almost" then
+                local list, seen, closest = {}, {}, nil
+                for _, s in ipairs(d.steps) do
+                    local q = s.quest
+                    if s.type == "accept" and q and q > 0 and not seen[q] and not s.inside and s.place
+                        and ns.StepVisible(s) and not Q.StepDone(s) and not (a.locked and a.locked[q])
+                        and Q.State(q, d) == 0 then
+                        local p = G.Pos(s.place)
+                        local dist = p and p.cont == me.cont and G.Dist(me, p)
+                        if dist and dist <= SIDE_TOWN then
+                            seen[q] = true
+                            local after
+                            for _, pre in ipairs(Q.Prereqs(q)) do
+                                if Q.State(pre) < 3 then after = pre end
+                            end
+                            list[#list + 1] = { s = s, d = dist, inside = P.SideInside(d, q), after = after }
+                            if not closest or dist < closest then closest = dist end
+                        end
+                    end
+                end
+                -- (a quest you cannot take yet: one it needs is not done and
+                -- not part of this trip - Gryphon Master Talonaxe without To
+                -- The Hinterlands. Out, and whatever needed it)
+                local changed = true
+                while changed do
+                    changed = false
+                    local inList = {}
+                    for _, it in ipairs(list) do inList[it.s.quest] = true end
+                    for i = #list, 1, -1 do
+                        local q = list[i].s.quest
+                        -- (Questie says you cannot take it - and nothing in
+                        -- this trip would change that: out)
+                        if ns.Questie.IsDoable(q) == false then
+                            local needsListed = false
+                            for _, pre in ipairs(Q.Prereqs(q)) do if inList[pre] then needsListed = true end end
+                            if not needsListed then table.remove(list, i); changed = true end
+                        end
+                        q = list[i] and list[i].s.quest
+                        for _, pre in ipairs(q and Q.Prereqs(q) or {}) do
+                            if type(pre) == "number" and Q.State(pre) < 3 and not inList[pre] then
+                                table.remove(list, i); changed = true
+                                break
+                            end
+                        end
+                    end
+                end
+                closest = nil
+                for _, it in ipairs(list) do if not closest or it.d < closest then closest = it.d end end
+                if closest and closest <= SIDE_NEAR and (not bestDist or closest < bestDist) then
+                    bestD, bestList, bestDist = d, list, closest
+                end
+            end
+        end
+    end
+    if bestD then
+        table.sort(bestList, function(x, y) return x.d < y.d end)
+        return bestD, bestList
+    end
+end
+
+function P.StartSide(d, quests)
+    ns.cdb.sideTrip = { key = d.key, quests = quests }
+    BuildSide()
+    if P.side then
+        local n = 0
+        for _ in pairs(quests) do n = n + 1 end
+        ns.Print("side trip: %d quest(s) for %s - the guide takes you through them, then back to your plan.", n, d.name)
+    end
+    if ns.Guide then ns.Guide.dirtyLegs = true end
+    ns.RequestUpdate(0)
+end
+
+function P.EndSide(quiet)
+    local d = P.sideDungeon
+    ns.cdb.sideTrip, P.side, P.sideDungeon = nil, nil, nil
+    if not quiet and d then
+        ns.Print("|cff73d973side trip done|r - the quests for %s are in your log. Back to your plan.", d.name)
+    end
+    if ns.Guide then ns.Guide.dirtyLegs = true end
+    ns.RequestUpdate(0)
+end
+
+-- steps done of the side trip, and how many
+function P.SideProgress()
+    if not P.side then return end
+    local done = 0
+    for _, e in ipairs(P.side) do if P.EntryDone(e) then done = done + 1 end end
+    return done, #P.side
+end
+
+-- A hand-in of the side trip far from you (Raptor Horns, back in Ratchet)
+-- does not pull you back: it waits ("open"), and the plan goes on. It
+-- comes up again when you are near it, or as you chose when the plan
+-- leaves its zone (see P.SideChoice):
+--   mode nil / "later" / "hearth": when you are near it again
+--   "now": at once      "fly": once the plan has left the zone it went to
+local SIDE_HERE = 300 -- yards: a hand-in this near is done now
+local function SidePos(e) return e.place and G.Pos(e.place) end
+local function MainCurrent()
+    for i, e in ipairs(P.route or {}) do
+        if not P.EntryDone(e) then return e, i end
+    end
+end
+P.MainCurrent = MainCurrent
+
+-- the open (waiting) steps of the side trip, and whether one comes now
+function P.SideOpen()
+    if not P.side then return end
+    local st = ns.cdb.sideTrip or {}
+    local me = G.PlayerPos()
+    local open, waiting = {}, {}
+    for _, e in ipairs(P.side) do
+        if not P.EntryDone(e) then
+            local wait = false
+            for _, dep in ipairs(e.deps or {}) do if waiting[dep] then wait = true end end
+            if not wait and e.type == "turnin" then
+                local p = SidePos(e)
+                wait = not (me and p and p.cont == me.cont and G.Dist(me, p) <= SIDE_HERE)
+            end
+            if wait then waiting[e] = true; open[#open + 1] = e end
+        end
+    end
+    -- what you chose: all of it now
+    if #open > 0 and st.mode == "now" then return {}, open end
+    if #open > 0 and st.mode == "fly" then
+        local m = MainCurrent()
+        if not (m and m.place and m.place.map == st.zone) then return {}, open end
+    end
+    return open
+end
+
+-- The plan is about to leave the zone of an open hand-in (the next step
+-- is in Stonetalon, the hand-in in Ratchet): time to choose how. Returns
+-- the open steps, the next step of the plan, and the ways:
+--   { kind = "now"|"fly"|"hearth", extra = seconds, ... }
+function P.SideChoice()
+    local st = ns.cdb.sideTrip
+    if not (st and P.side) or st.mode or st.asked then return end
+    local open = P.SideOpen()
+    local first = open and open[1]
+    local fp = first and SidePos(first)
+    local m = MainCurrent()
+    local me = G.PlayerPos()
+    if not (fp and m and m.place and me) then return end
+    if m.place.map == fp.map or me.map ~= fp.map then return end
+    local np = G.Pos(m.place)
+    if not np then return end
+    local ways = {}
+    -- via the hand-in now
+    ways[#ways + 1] = { kind = "now", extra = T.Estimate(me, fp) + T.Estimate(fp, np) - T.Estimate(me, np) }
+    -- on, then learn a flight path there and fly back
+    local near -- a flight path you have by the hand-in
+    for _, f in ipairs(T.KnownFlights()) do
+        if f.cont == fp.cont and G.Dist(f, fp) < 800 and (not near or G.Dist(f, fp) < G.Dist(near, fp)) then near = f end
+    end
+    if near and T.UnknownFlightNear then
+        -- (one in the zone the plan goes to: Stonetalon Peak, not the
+        -- closer Nijel's Point over the border)
+        local uf, _, uid = T.UnknownFlightIn(m.place.map, np)
+        local up = uf and G.Pos(uf)
+        -- (only a flight someone on this account has taken: two flight paths
+        -- you have need not be joined - Stonetalon Peak and Ratchet are not,
+        -- without the ones in between, and the flight map does not tell)
+        -- (no flight path there you do not have yet: no such way)
+        local flown = uid and near.id and ns.db.flightTimes and ns.db.flightTimes[uid .. ">" .. near.id]
+        if up and up.cont == np.cont and flown and not T.NoPath(uid, near.id) then
+            local fly = T.FlightTime(uid, near.id) or (G.Dist(up, near) * 1.3 / 30)
+            ways[#ways + 1] = { kind = "fly", extra = T.Estimate(np, up) + fly + T.Estimate(near, fp),
+                fp = { id = uid, name = uf.name, map = uf.map, x = uf.x, y = uf.y }, to = near.name }
+        end
+    end
+    -- on, then home with the hearthstone; the hand-in another time
+    local bind = T.Bind()
+    ways[#ways + 1] = { kind = "hearth", extra = 0, bind = bind and bind.name, ready = T.HearthReady() }
+    return open, m, ways, near and near.name
+end
+
+function P.ChooseSide(kind, way)
+    local st = ns.cdb.sideTrip
+    if not st then return end
+    st.asked = true
+    st.mode = kind
+    local m = MainCurrent()
+    st.zone = m and m.place and m.place.map
+    if kind == "fly" and way and way.fp then
+        -- the flight path to learn on the way back: a stop that stays
+        ns.cdb.learnStop = ns.cdb.learnStop or {}
+        st.flyFp = way.fp
+    end
+    if ns.Guide then ns.Guide.dirtyLegs = true end
+    ns.RequestUpdate(0)
+end
+
 function P.Current()
+    if ns.cdb.sideTrip and not P.side then BuildSide() end
+    if P.side then
+        local open = P.SideOpen() or {}
+        local isOpen = {}
+        for _, e in ipairs(open) do isOpen[e] = true end
+        local any = false
+        for _, e in ipairs(P.side) do
+            if not P.EntryDone(e) then
+                any = true
+                if not isOpen[e] then return e, 0 end
+            end
+        end
+        if not any then P.EndSide() end
+    end
     for i, e in ipairs(P.route) do
         if not P.EntryDone(e) then return e, i end
     end
@@ -1066,7 +1447,7 @@ end
 function P:Init()
     ns:On("PLAYER_LEVEL_UP", function() C_Timer.After(1, function() P:Replan() end) end)
     ns:On("ZONE_CHANGED_NEW_AREA", function() C_Timer.After(2, CheckFar) end)
-    ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(3, CheckEntering) end)
+    ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(3, CheckEntering); C_Timer.After(4, CheckFar) end)
     -- Questie builds its database some seconds after login: places get
     -- better then, so analyse again once it is ready
     local tries = 0

@@ -17,7 +17,7 @@ ns.PORTS = {
     bb_landing       = { name = "Booty Bay, lower level (swim to Westfall)", map = 1434, x = 27.6, y = 76.7 },
     stormwind_harbor = { name = "Stormwind Harbor (boat to Auberdine)",  map = 1453, x = 21.8, y = 56.9 },
     tram_sw          = { name = "Deeprun Tram (Stormwind)",              map = 1453, x = 69.6, y = 30.3 },
-    tram_if          = { name = "Deeprun Tram (Ironforge)",              map = 1455, x = 63.6, y = 29.3 },
+    tram_if          = { name = "Deeprun Tram (Ironforge)",              map = 1455, x = 76.6, y = 51.2 },  -- Tinker Town
     auberdine_sw     = { name = "Auberdine dock (boat to Stormwind)",    map = 1439, x = 30.5, y = 40.9 },
     auberdine_men    = { name = "Auberdine dock (boat to Menethil)",     map = 1439, x = 32.3, y = 44.1 },
     auberdine_rut    = { name = "Auberdine dock (boat to Rut'theran)",   map = 1439, x = 33.2, y = 40.0 },
@@ -50,8 +50,12 @@ ns.PORTS = {
 --   a, b = the two zones (uiMap), map/x/y = the pass on zone a's map
 ns.PASSES = {
     { a = 1437, b = 1417, map = 1437, x = 51.0, y = 8.5, name = "Thandol Span" },     -- Wetlands - Arathi Highlands
-    { a = 1433, b = 1429, map = 1433, x = 15.5, y = 71.0, name = "Three Corners" },   -- Redridge - Elwynn Forest
+    { a = 1429, b = 1433, map = 1429, x = 94.2, y = 72.3, name = "Three Corners" },   -- Elwynn Forest - Redridge (walked: the road east)
     -- learned in game (Bartur, December 2026)
+    { a = 1429, b = 1431, map = 1429, x = 76.6, y = 87.6 },   -- Elwynn Forest - Duskwood
+    { a = 1424, b = 1416, map = 1424, x = 30.2, y = 26.5 },   -- Hillsbrad Foothills - Alterac Mountains
+    { a = 1424, b = 1425, map = 1424, x = 89.7, y = 25.2 },   -- Hillsbrad Foothills - The Hinterlands
+    { a = 1413, b = 1442, map = 1413, x = 34.4, y = 27.2 },   -- The Barrens - Stonetalon Mountains (the road)
     { a = 1432, b = 1418, map = 1432, x = 47.10, y = 82.07 },  -- Loch Modan - Badlands
     { a = 1431, b = 1434, map = 1431, x = 44.56, y = 87.73 },  -- Duskwood - Stranglethorn Vale
     { a = 1453, b = 1429, map = 1453, x = 74.55, y = 93.47, gate = "Stormwind" },  -- Stormwind (the gate) - Elwynn Forest
@@ -75,6 +79,7 @@ ns.PASS_BAD = {
 ns.PORTALS = {
     ULDA = { map = 1418, x = 35.2, y = 10.3, cave = true }, -- deep in the dig cave, Badlands
     THANES = { map = 1455, x = 27.48, y = 48.01 },            -- in the tunnel under Ironforge
+    ZF = { map = 1446, x = 38.7, y = 19.9 },                  -- walked in (Bartur, December 2026)
 }
 
 -- Way points to places you cannot walk straight to (down in a tunnel under a
@@ -83,13 +88,23 @@ ns.PORTALS = {
 -- ways in open country: you may join them anywhere along the way (in
 -- tunnels and caves only at their start: a point below you is not near)
 ns.VIA_OPEN = {
-    ["1436:44.4:92.4"] = true, ["1434:27.6:76.7"] = true, ["1434:27.5:77.8"] = true,
+    ["1436:44.4:92.4"] = true, ["1434:27.6:76.7"] = true,
     ["1442:40.6:52.4"] = true, ["1442:39.6:49.8"] = true, ["1442:36.4:7.2"] = true,
     ["1432:49.4:12.9"] = true, ["1417:45.8:46.2"] = true, ["1417:25.0:21.3"] = true,
     ["1426:77.6:61.3"] = true, ["1426:64.9:58.5"] = true, ["1426:64.9:58.5#2"] = true,
-    ["1426:64.9:58.5#3"] = true,
+    ["1426:64.9:58.5#3"] = true, ["1417:22.5:24.1#2"] = true, ["1417:22.5:24.1#3"] = true,
 }
 -- what a way is, for the arrow ("Around Gol'Bolar Quarry to Earthseer Farsen")
+-- swims (for the fatigue box)
+ns.VIA_SWIM = { ["1434:27.6:76.7"] = true }
+
+-- a way that is one of several to the same place (Southshore to the bag,
+-- besides the one by Refuge Pointe): followed when you are on it, never
+-- the way you are sent to first
+ns.VIA_ALT = { ["1417:22.5:24.1#2"] = true, ["1417:22.5:24.1#3"] = true }
+-- ways only for a level and up
+ns.VIA_MINLEVEL = { ["1417:22.5:24.1#3"] = 24 }
+
 -- ways you walk either way (a ring round a hill, a path up and down)
 ns.VIA_BOTH = { ["1426:64.9:58.5#3"] = true, ["1426:64.9:58.5#4"] = true }
 ns.VIA_LABEL = {
@@ -101,12 +116,12 @@ ns.VIA_LABEL = {
 -- how long a way takes on foot (recorded, pauses taken out), seconds
 ns.VIA_SECS = {
     ["1442:40.6:52.4"] = 1054, ["1442:39.6:49.8"] = 38, ["1442:36.4:7.2"] = 301,
-    ["1432:49.4:12.9"] = 163, ["1417:45.8:46.2"] = 338, ["1417:25.0:21.3"] = 246, ["1417:22.5:24.1"] = 99,
+    ["1432:49.4:12.9"] = 163, ["1417:45.8:46.2"] = 338, ["1417:25.0:21.3"] = 246, ["1417:22.5:24.1"] = 99, ["1417:22.5:24.1#2"] = 290,
 }
 
 -- ways deep below the ground you walk on (by the start of their key): only
 -- followed when you came in along them, never when you walk over them
-ns.VIA_DEEP = { "1455:" }
+ns.VIA_DEEP = { "1455:", "1434:27.5:77.8" } -- (Booty Bay: the way up goes round over itself)
 
 ns.VIAS = {
     -- Ironforge: the tunnel under the city to the Hall of Thanes quest givers
@@ -201,8 +216,8 @@ ns.VIAS = {
         { map = 1413, x = 43.13, y = 38.65 },
         { map = 1413, x = 43.13, y = 37.69 },
         { map = 1413, x = 42.75, y = 36.31 },
-        { map = 1413, x = 42.42, y = 35.26 },
-        { map = 1413, x = 41.11, y = 35.73 },
+        { map = 1413, x = 42.42, y = 35.26, note = "Climb starts here - avoids the lvl 40 Horde guards" },
+        { map = 1413, x = 41.11, y = 35.73, note = "Up the slope - away from the Horde guards" },
         { map = 1413, x = 40.4, y = 35.8, note = "Up onto the first plateau" },
         { map = 1413, x = 39.77, y = 34.92 },
         { map = 1413, x = 39.23, y = 33.82, note = "Jump down here" },
@@ -344,6 +359,41 @@ ns.VIAS = {
     ["1417:22.5:24.1"] = {
         { map = 1417, x = 25.0, y = 21.32, note = "Jump onto the barrel by the cart, then the right side rail of the cart - up it and left to the wooden ladder" },
         { map = 1417, x = 23.2, y = 23.11, note = "Some jumping from here: up and along the wall" },
+    },
+    -- Southshore (Darla Harris) to the cart by Thoradin's Wall, Alliance:
+    -- along the road past Tarren Mill, through the gap in the wall, then
+    -- on the right side of it (a level 26 bear on the left side). Ends on
+    -- the way up to the bag.
+    ["1417:22.5:24.1#2"] = { joins = true,
+        { map = 1424, x = 49.36, y = 52.36 },
+        { map = 1424, x = 51.01, y = 47.6 },
+        { map = 1424, x = 51.07, y = 43.94, note = "Stay on the road - lvl 24 bears and spiders off it" },
+        { map = 1424, x = 51.77, y = 39.3, note = "Turn right here, east along the road" },
+        { map = 1424, x = 53.76, y = 38.18 },
+        { map = 1424, x = 56.98, y = 36.7 },
+        { map = 1424, x = 57.61, y = 36.68, note = "Crossroads: the Tarren Mill patrol comes out here" },
+        { map = 1424, x = 59.83, y = 38.84, note = "Keep moving - the Tarren Mill patrol walks the road" },
+        { map = 1424, x = 62.52, y = 41.44 },
+        { map = 1424, x = 65.7, y = 42.9 },
+        { map = 1424, x = 68.39, y = 45.67, note = "The Tarren Mill patrol may be on the road" },
+        { map = 1424, x = 71.48, y = 47.58 },
+        { map = 1424, x = 74.39, y = 49.99 },
+        { map = 1424, x = 76.87, y = 53.22 },
+        { map = 1424, x = 79.94, y = 55.09 },
+        { map = 1424, x = 81.6, y = 55.8, note = "Off the road here - to the gap in the wall" },
+        { map = 1417, x = 20.23, y = 29.38, note = "Through the gap, then right side of the wall" },
+        { map = 1417, x = 21.52, y = 28.94, note = "Right side of the wall - lvl 26 bear on the left" },
+        { map = 1417, x = 23.23, y = 25.39 },
+        { map = 1417, x = 25.0, y = 21.32 },
+    },
+    -- the same, level 24 and up: from where you leave the road straight up
+    -- the left side of the wall to the cart (a level 26 bear there - too
+    -- much below that)
+    ["1417:22.5:24.1#3"] = { joins = true,
+        { map = 1424, x = 81.6, y = 55.8, note = "Off the road here - up the left side of the wall" },
+        { map = 1424, x = 82.53, y = 54.09, note = "Left side of the wall - a lvl 26 bear about" },
+        { map = 1424, x = 84.37, y = 52.01 },
+        { map = 1417, x = 25.0, y = 21.32 },
     },
     -- Hall of the Thanes: around Gol'Bolar Quarry on the north side to the Dark Iron spies (no way past on the south side)
     ["1426:77.6:61.3"] = {
@@ -521,6 +571,10 @@ ns.FLIGHT_NPCS = {
 -- your own measurements replace these
 ns.FLIGHT_TIMES = {
     ["8>6"] = 109, -- Thelsamar -> Ironforge
+    -- timed in game (December 2026), seconds
+    ["2>4"] = 78, ["4>2"] = 82, ["2>45"] = 177, ["6>2"] = 212, ["4>6"] = 325,
+    ["6>8"] = 102, ["6>14"] = 265, ["7>6"] = 89, ["8>7"] = 153, ["45>3276"] = 281, ["3276>6"] = 282,
+    ["32>31"] = 163, ["39>32"] = 153,
 }
 
 ns.CAVES = {

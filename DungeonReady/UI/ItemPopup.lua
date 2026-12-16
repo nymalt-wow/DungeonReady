@@ -318,13 +318,32 @@ local function BuildHearth()
     hearth:Hide()
 end
 
+-- you chose "then hearthstone home" for a side trip: the plan has left
+-- that zone and you are still in it
+local function ChosenHearth()
+    local st = ns.cdb.sideTrip
+    if not (st and st.mode == "hearth" and st.zone and not st.hearthDone) then return end
+    local me = ns.Geo.PlayerPos()
+    local m = ns.Planner.MainCurrent and ns.Planner.MainCurrent()
+    if not me then return end
+    if me.map ~= st.zone then
+        -- (gone from there: by the hearthstone or otherwise)
+        if st.hearthSeen then st.hearthDone = true end
+        return
+    end
+    if m and m.place and m.place.map == st.zone then return end
+    st.hearthSeen = true
+    return true
+end
+
 function IP.CheckHearth()
     if InCombatLockdown() then return end
     local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
     local first = legs and legs[1]
-    local want = ns.db.hearthPopup ~= false and first and first.kind == "hearth"
+    local chosen = ChosenHearth()
+    local want = ns.db.hearthPopup ~= false and (chosen or (first and first.kind == "hearth"))
         and ns.Travel.HearthReady() and not UnitOnTaxi("player")
-    local key = want and ((first.to and first.to.name or "?") .. ">" .. tostring(legs[#legs] and legs[#legs].to and legs[#legs].to.name))
+    local key = want and (chosen and "side" or ((first.to and first.to.name or "?") .. ">" .. tostring(legs[#legs] and legs[#legs].to and legs[#legs].to.name)))
     if not want or key == hearthDismissed then
         if hearth then hearth:Hide() end
         return
@@ -333,11 +352,722 @@ function IP.CheckHearth()
     hearth.key = key
     local icon = (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(6948)) or (GetItemIcon and GetItemIcon(6948))
     hearth.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_Rune_01")
-    hearth.text:SetText(("Quicker: use your Hearthstone (%s)"):format(first.to and first.to.name or "?"))
+    if chosen then
+        local b = ns.Travel.Bind()
+        hearth.text:SetText(("Done here - hearth home as you chose (%s)"):format(b and b.name or "?"))
+    else
+        hearth.text:SetText(("Quicker: use your Hearthstone (%s)"):format(first.to and first.to.name or "?"))
+    end
     hearth:Show()
 end
 
+----------------------------------------------------------------------
+-- Quests of a dungeon you have not chosen that start right where you are
+-- (Wailing Caverns in Ratchet): a box that offers them as a side trip -
+-- picked up now and done as far as they go out in the world, so they
+-- are done when you go to the dungeon later
+----------------------------------------------------------------------
+local side, sideRows = nil, {}
+-- dungeon key -> where you said "Not now" (or closed it): kept over a
+-- /reload, so the box does not come back at once
+local function Snoozes()
+    ns.cdb.sideSnooze = ns.cdb.sideSnooze or {}
+    return ns.cdb.sideSnooze
+end
+local SIDE_W = 360
+local SNOOZE_AWAY = 600 -- yards: leave the area and it may come again
+local function BuildSide()
+    side = CreateFrame("Frame", "DungeonReadySidePopup", UIParent)
+    side:SetSize(SIDE_W, 150)
+    side:SetFrameStrata("DIALOG")
+    UI.Backdrop(side)
+    side:SetMovable(true)
+    side:SetClampedToScreen(true)
+    local p = ns.db.sidePopupPos
+    if p then side:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else side:SetPoint("TOP", UIParent, "TOP", 0, -200) end
+    side:EnableMouse(true)
+    side:RegisterForDrag("LeftButton")
+    side:SetScript("OnDragStart", function() side:StartMoving() end)
+    side:SetScript("OnDragStop", function()
+        side:StopMovingOrSizing()
+        local a, _, b, x, y = side:GetPoint()
+        ns.db.sidePopupPos = { a, b, x, y }
+    end)
+    side.icon = side:CreateTexture(nil, "ARTWORK")
+    side.icon:SetSize(28, 28)
+    side.icon:SetPoint("TOPLEFT", 12, -10)
+    side.head = UI.Text(side, 12, C.goldL)
+    side.head:SetPoint("TOPLEFT", side.icon, "TOPRIGHT", 8, -1)
+    side.head:SetPoint("RIGHT", -28, 0)
+    side.text = UI.Text(side, 11, C.text)
+    side.text:SetPoint("TOPLEFT", side.icon, "BOTTOMLEFT", 0, -6)
+    side.text:SetWidth(SIDE_W - 24)
+    local close = CreateFrame("Button", nil, side, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function()
+        if side.d then Snoozes()[side.d.key] = ns.Geo.PlayerPos() or true end
+        side:Hide()
+    end)
+    -- Escape closes it (as "Not now")
+    tinsert(UISpecialFrames, "DungeonReadySidePopup")
+    side:SetScript("OnHide", function()
+        if type(side.d) == "table" and not ns.cdb.sideTrip then Snoozes()[side.d.key] = ns.Geo.PlayerPos() or true end
+    end)
+    side.go = UI.Button(side, "Do them now", 110, 22, function()
+        if not side.d then return end
+        local qs = {}
+        for _, it in ipairs(side.list or {}) do qs[it.s.quest] = true end
+        ns.Planner.StartSide(side.d, qs)
+        side:Hide()
+        if ns.Guide and ns.Guide.Show then ns.Guide:Show() end
+    end)
+    side.go.tip = "Pick the quests up now, and the guide takes you through what can be done out here. Then back to your plan."
+    side.later = UI.Button(side, "Not now", 90, 22, function()
+        if side.d then Snoozes()[side.d.key] = ns.Geo.PlayerPos() or true end
+        side:Hide()
+    end)
+    side.later.tip = "Hide this until you have left the area"
+    side.never = UI.Button(side, "Never", 90, 22, function()
+        if side.d then
+            ns.cdb.sideNever = ns.cdb.sideNever or {}
+            ns.cdb.sideNever[side.d.key] = true
+            ns.Print("no more side-trip offers for %s on this character (|cffe8b04a/dr side reset|r to undo).", side.d.name)
+        end
+        side:Hide()
+    end)
+    side.go:SetPoint("BOTTOMLEFT", 14, 12)
+    side.later:SetPoint("LEFT", side.go, "RIGHT", 8, 0)
+    side.never:SetPoint("LEFT", side.later, "RIGHT", 8, 0)
+    side:Hide()
+end
+
+local function SideRow(i)
+    local r = sideRows[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, side)
+    r:SetSize(SIDE_W - 24, 28)
+    r.title = UI.Text(r, 11, C.goldL)
+    r.title:SetPoint("TOPLEFT", 0, 0)
+    r.title:SetWidth(SIDE_W - 90)
+    r.title:SetWordWrap(false)
+    r.dist = UI.Text(r, 10, C.dim)
+    r.dist:SetPoint("TOPRIGHT", 0, 0)
+    r.dist:SetJustifyH("RIGHT")
+    r.sub = UI.Text(r, 10, C.dim)
+    r.sub:SetPoint("TOPLEFT", 10, -13)
+    r.sub:SetWidth(SIDE_W - 34)
+    r.sub:SetWordWrap(false)
+    sideRows[i] = r
+    return r
+end
+
+function IP.CheckSide()
+    if ns.db.sidePopup == false or UnitOnTaxi("player") or UnitAffectingCombat("player")
+        or ns.cdb.sideTrip or not ns.Planner.SideOffer then
+        if side then side:Hide() end
+        return
+    end
+    local G = ns.Geo
+    local me = G.PlayerPos()
+    -- "Not now": until you have left the area
+    local sideSnooze = Snoozes()
+    for key, at in pairs(sideSnooze) do
+        if type(at) ~= "table" or (me and (at.cont ~= me.cont or G.Dist(me, at) > SNOOZE_AWAY)) then sideSnooze[key] = nil end
+    end
+    local d, list = ns.Planner.SideOffer(me)
+    if d and (sideSnooze[d.key] or (ns.cdb.sideNever and ns.cdb.sideNever[d.key])) then d = nil end
+    if not d then
+        if side then side:Hide() end
+        return
+    end
+    if not side then BuildSide() end
+    side.d, side.list = d, list
+    side.icon:SetTexture(d.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    side.head:SetText(("While you are here: %s"):format(d.name))
+    side.text:SetText(("%d quest(s) for %s start here and suit your level. Do them now, and they are done when you go to the dungeon later."):format(#list, d.name))
+    local y = -10 - 28 - 6 - side.text:GetStringHeight() - 8
+    for _, r in ipairs(sideRows) do r:Hide() end
+    for i, it in ipairs(list) do
+        local r = SideRow(i)
+        local npc = it.s.npcKey and ns.NPCS[it.s.npcKey]
+        r.title:SetText(("%s%s"):format(ns.QuestTitle(it.s.quest, d), npc and ("  |cff9d9d9d- " .. npc.name .. "|r") or ""))
+        r.dist:SetText(it.d < 20 and "here" or ("%d yd"):format(it.d))
+        local sub = it.inside and "pick up now - the rest is in the dungeon" or "can be done out here, now"
+        if it.after then sub = ("after %s - %s"):format(ns.QuestTitle(it.after, d), it.inside and "the rest is in the dungeon" or "done out here") end
+        r.sub:SetText(sub)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 12, y)
+        r:Show()
+        y = y - 30
+    end
+    side:SetHeight(-y + 44)
+    side:Show()
+end
+
+----------------------------------------------------------------------
+-- An open hand-in of the side trip, and the plan leaves its zone (you
+-- took Stepping Stones, the next step is in Stonetalon, Raptor Horns
+-- waits in Ratchet): how do you want to get it done?
+----------------------------------------------------------------------
+local choice, choiceRows = nil, {}
+local CHOICE_W = 360
+local function Mins(sec)
+    local m = math.floor((sec or 0) / 60 + 0.5)
+    return m <= 0 and "0 min" or ("+%d min"):format(m)
+end
+local function BuildChoice()
+    choice = CreateFrame("Frame", "DungeonReadyChoicePopup", UIParent)
+    choice:SetSize(CHOICE_W, 220)
+    choice:SetFrameStrata("DIALOG")
+    UI.Backdrop(choice)
+    choice:SetMovable(true)
+    choice:SetClampedToScreen(true)
+    local p = ns.db.choicePopupPos
+    if p then choice:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else choice:SetPoint("TOP", UIParent, "TOP", 0, -200) end
+    choice:EnableMouse(true)
+    choice:RegisterForDrag("LeftButton")
+    choice:SetScript("OnDragStart", function() choice:StartMoving() end)
+    choice:SetScript("OnDragStop", function()
+        choice:StopMovingOrSizing()
+        local a, _, b, x, y = choice:GetPoint()
+        ns.db.choicePopupPos = { a, b, x, y }
+    end)
+    choice.head = UI.Text(choice, 12, C.goldL)
+    choice.head:SetPoint("TOPLEFT", 14, -12)
+    choice.head:SetPoint("RIGHT", -28, 0)
+    choice.head:SetText("Choose your way")
+    choice.text = UI.Text(choice, 11, C.text)
+    choice.text:SetPoint("TOPLEFT", 14, -32)
+    choice.text:SetWidth(CHOICE_W - 28)
+    local close = CreateFrame("Button", nil, choice, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function()
+        ns.Planner.ChooseSide("later")
+        choice:Hide()
+    end)
+    -- Escape closes it (as "later"); a /reload does not bring it back
+    tinsert(UISpecialFrames, "DungeonReadyChoicePopup")
+    choice:SetScript("OnHide", function()
+        local st = ns.cdb.sideTrip
+        if st and not st.mode then ns.Planner.ChooseSide("later") end
+    end)
+    choice.go = UI.Button(choice, "Go", 100, 22, function()
+        local pick
+        for _, r in ipairs(choiceRows) do if r:IsShown() and r.cb:GetChecked() then pick = r.way end end
+        if pick then ns.Planner.ChooseSide(pick.kind, pick) end
+        choice:Hide()
+    end)
+    choice.go:SetPoint("BOTTOM", 0, 12)
+    choice:Hide()
+end
+local function ChoiceRow(i)
+    local r = choiceRows[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, choice)
+    r:SetSize(CHOICE_W - 28, 44)
+    r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
+    r.cb:SetSize(22, 22)
+    r.cb:SetPoint("TOPLEFT", 0, 2)
+    r.cb:SetScript("OnClick", function(self)
+        for _, o in ipairs(choiceRows) do o.cb:SetChecked(o == r) end
+    end)
+    r.title = UI.Text(r, 11, C.goldL)
+    r.title:SetPoint("TOPLEFT", 26, -2)
+    r.title:SetWidth(CHOICE_W - 110)
+    r.title:SetWordWrap(false)
+    r.extra = UI.Text(r, 11, C.dim)
+    r.extra:SetPoint("TOPRIGHT", 0, -2)
+    r.extra:SetJustifyH("RIGHT")
+    r.sub = UI.Text(r, 10, C.dim)
+    r.sub:SetPoint("TOPLEFT", 26, -16)
+    r.sub:SetWidth(CHOICE_W - 56)
+    choiceRows[i] = r
+    return r
+end
+
+function IP.CheckChoice()
+    local PL = ns.Planner
+    if not PL.SideChoice or InCombatLockdown() or UnitOnTaxi("player") then return end
+    if choice and choice:IsShown() then
+        -- (the side trip is over: nothing to choose)
+        if not (ns.cdb.sideTrip and PL.side) then choice:Hide() end
+        return
+    end
+    local open, m, ways, town = PL.SideChoice()
+    if not open then return end
+    if not choice then BuildChoice() end
+    local d = PL.sideDungeon
+    local first = open[1]
+    local npc = first.npcKey and ns.NPCS[first.npcKey]
+    local names = {}
+    for _, e in ipairs(open) do
+        local t = ns.QuestTitle(e.quest, d)
+        local dup = false
+        for _, n in ipairs(names) do if n == t then dup = true end end
+        if not dup then names[#names + 1] = t end
+    end
+    town = town or ns.Geo.ZoneName(first.place.map) or "?"
+    local zone = (m.place and ns.Geo.ZoneName(m.place.map)) or "the next zone"
+    -- what comes with it: the follow-up quest there (Smart Drinks, done in
+    -- the dungeon)
+    local follow
+    for _, e in ipairs(open) do
+        if e.type == "accept" and e.quest ~= first.quest then
+            for _, pre in ipairs(ns.Quests.Prereqs(e.quest)) do
+                if pre == first.quest then follow = e end
+            end
+        end
+    end
+    local txt = ("%s is ready to hand in at %s%s."):format(ns.QuestTitle(first.quest, d), town,
+        npc and (" (" .. npc.name .. ")") or "")
+    if follow then
+        txt = txt .. (" Then pick up the follow-up, %s%s|r%s."):format(UI.Hex(C.goldL), ns.QuestTitle(follow.quest, d),
+            PL.SideInside(d, follow.quest) and (" - you do that one inside " .. d.name) or "")
+    end
+    choice.text:SetText(txt)
+    for _, r in ipairs(choiceRows) do r:Hide() end
+    local y = -32 - choice.text:GetStringHeight() - 10
+    local best, bestX
+    for i, w in ipairs(ways) do
+        local r = ChoiceRow(i)
+        r.way = w
+        if w.kind == "now" then
+            r.title:SetText(("Via %s now"):format(town))
+            r.sub:SetText(("Hand in on the way, then on to %s."):format(zone))
+        elseif w.kind == "fly" then
+            r.title:SetText(("%s, then fly to %s"):format(zone, w.to or town))
+            r.sub:SetText(("After the %s quests: learn the flight path at %s, fly to %s and hand in."):format(zone, w.fp.name, w.to or town))
+        else
+            r.title:SetText(("%s, then hearthstone home"):format(zone))
+            r.sub:SetText(("After the %s quests: hearth home%s. Skip the flight path. Hand in next time you are in %s.%s"):format(
+                zone, w.bind and (" (" .. w.bind .. ")") or "", town, w.ready and "" or " |cff9d9d9d(hearthstone on cooldown now)|r"))
+        end
+        r.extra:SetText(Mins(w.extra))
+        if w.kind ~= "hearth" and (not bestX or w.extra < bestX) then best, bestX = r, w.extra end
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 12, y)
+        r:Show()
+        y = y - 20 - math.max(14, r.sub:GetStringHeight()) - 8
+    end
+    -- (the quickest way that still hands in: chosen to start with)
+    for _, r in ipairs(choiceRows) do r.cb:SetChecked(r == best) end
+    choice:SetHeight(-y + 44)
+    if ns.cdb.sideTrip then ns.cdb.sideTrip.asked = true end
+    choice:Show()
+end
+
+-- "hearthstone home" was chosen: when the plan has left that zone, the
+-- hearthstone button once; and when an open hand-in is near again, a line
+-- in the chat
+local function SideTick()
+    local st = ns.cdb.sideTrip
+    local PL = ns.Planner
+    if not (st and PL.side) then return end
+    -- near an open hand-in again (in Ratchet after all)
+    local me = ns.Geo.PlayerPos()
+    local near
+    for _, e in ipairs(PL.side) do
+        if e.type == "turnin" and not PL.EntryDone(e) then
+            local p = e.place and ns.Geo.Pos(e.place)
+            if me and p and p.cont == me.cont and ns.Geo.Dist(me, p) <= 300 then near = e end
+        end
+    end
+    if near and st.asked and not st.reminded and st.mode ~= "now" then
+        st.reminded = true
+        local npc = near.npcKey and ns.NPCS[near.npcKey]
+        ns.Print("|cffffd100%s|r is ready to hand in here%s - the guide takes you there.",
+            ns.QuestTitle(near.quest, PL.sideDungeon), npc and (" (" .. npc.name .. ")") or "")
+    elseif not near then
+        st.reminded = nil
+    end
+end
+
+----------------------------------------------------------------------
+-- Two ways about as quick, each with a flight path of its own (the boat
+-- from Menethil to Southshore, or on foot by Refuge Pointe): choose once
+----------------------------------------------------------------------
+local alt, altRows = nil, {}
+local ALT_W = 360
+local function WayTitle(L)
+    for _, l in ipairs(L) do
+        if l.kind == "boat" or l.kind == "zeppelin" or l.kind == "tram" then
+            return ("%s to %s"):format(l.kind == "boat" and "Boat" or l.kind == "zeppelin" and "Zeppelin" or "Tram",
+                ((l.to and l.to.name) or "?"):gsub(" dock$", ""):gsub(" tower$", ""))
+        end
+    end
+    local via
+    for _, l in ipairs(L) do if l.to and l.to.learn then via = l.to.name end end
+    return via and ("On foot via %s"):format((via:match("^([^,]+)") or via)) or "On foot"
+end
+local function AltDone(pick)
+    local o = alt and alt.offer
+    if not o then return end
+    alt.offer = nil
+    ns.cdb.routeAsked = ns.cdb.routeAsked or {}
+    ns.cdb.routeAsked[o.key] = true
+    if pick == "alt" then
+        ns.cdb.routeAvoid = ns.cdb.routeAvoid or {}
+        ns.cdb.routeAvoid[o.key] = o.avoid
+    end
+    ns.Guide.altOffer = nil
+    ns.Guide.dirtyLegs = true
+    ns.RequestUpdate(0)
+end
+local function BuildAlt()
+    alt = CreateFrame("Frame", "DungeonReadyAltPopup", UIParent)
+    alt:SetSize(ALT_W, 170)
+    alt:SetFrameStrata("DIALOG")
+    UI.Backdrop(alt)
+    alt:SetMovable(true)
+    alt:SetClampedToScreen(true)
+    local p = ns.db.choicePopupPos
+    if p then alt:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else alt:SetPoint("TOP", UIParent, "TOP", 0, -200) end
+    alt:EnableMouse(true)
+    alt:RegisterForDrag("LeftButton")
+    alt:SetScript("OnDragStart", function() alt:StartMoving() end)
+    alt:SetScript("OnDragStop", function()
+        alt:StopMovingOrSizing()
+        local a, _, b, x, y = alt:GetPoint()
+        ns.db.choicePopupPos = { a, b, x, y }
+    end)
+    alt.head = UI.Text(alt, 12, C.goldL)
+    alt.head:SetPoint("TOPLEFT", 14, -12)
+    alt.head:SetPoint("RIGHT", -28, 0)
+    alt.head:SetText("Two ways, about as quick")
+    alt.text = UI.Text(alt, 11, C.text)
+    alt.text:SetPoint("TOPLEFT", 14, -32)
+    alt.text:SetWidth(ALT_W - 28)
+    local close = CreateFrame("Button", nil, alt, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function() alt:Hide() end)
+    tinsert(UISpecialFrames, "DungeonReadyAltPopup")
+    -- (closed without Go: the quickest way, and do not ask again)
+    alt:SetScript("OnHide", function() if not alt.going then AltDone("main") end end)
+    alt.go = UI.Button(alt, "Go", 100, 22, function()
+        local pick = "main"
+        for _, r in ipairs(altRows) do if r:IsShown() and r.cb:GetChecked() then pick = r.pick end end
+        alt.going = true
+        AltDone(pick)
+        alt:Hide()
+        alt.going = nil
+    end)
+    alt.go:SetPoint("BOTTOM", 0, 12)
+    alt:Hide()
+end
+local function AltRow(i)
+    local r = altRows[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, alt)
+    r:SetSize(ALT_W - 28, 40)
+    r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
+    r.cb:SetSize(22, 22)
+    r.cb:SetPoint("TOPLEFT", 0, 2)
+    r.cb:SetScript("OnClick", function() for _, o in ipairs(altRows) do o.cb:SetChecked(o == r) end end)
+    r.title = UI.Text(r, 11, C.goldL)
+    r.title:SetPoint("TOPLEFT", 26, -2)
+    r.title:SetWidth(ALT_W - 110)
+    r.title:SetWordWrap(false)
+    r.extra = UI.Text(r, 11, C.dim)
+    r.extra:SetPoint("TOPRIGHT", 0, -2)
+    r.extra:SetJustifyH("RIGHT")
+    r.sub = UI.Text(r, 10, C.dim)
+    r.sub:SetPoint("TOPLEFT", 26, -16)
+    r.sub:SetWidth(ALT_W - 56)
+    altRows[i] = r
+    return r
+end
+
+function IP.CheckAlt()
+    local o = ns.Guide and ns.Guide.altOffer
+    if alt and alt:IsShown() then
+        -- (gone on to another step: the question is old)
+        local cur = ns.Planner.Current()
+        if not (alt.offer and cur and cur.uid == alt.offer.key) then alt.going = true; alt:Hide(); alt.going = nil end
+        return
+    end
+    if not o or ns.db.altPopup == false or InCombatLockdown() or UnitOnTaxi("player") then return end
+    if not alt then BuildAlt() end
+    alt.offer = o
+    alt.text:SetText(("To %s - choose the way (and so the flight path you get):"):format(o.target or "the next step"))
+    for _, r in ipairs(altRows) do r:Hide() end
+    local y = -32 - alt.text:GetStringHeight() - 10
+    local function Fps(list)
+        local n = {}
+        for _, f in ipairs(list) do n[#n + 1] = (f.name or "?"):match("^([^,]+)") or f.name end
+        return #n > 0 and ("+ flight path " .. table.concat(n, ", ")) or "no new flight path"
+    end
+    for i, w in ipairs({ { o.main, "main" }, { o.alt, "alt" } }) do
+        local way, pick = w[1], w[2]
+        local r = AltRow(i)
+        r.pick = pick
+        r.title:SetText(WayTitle(way.legs))
+        r.extra:SetText(("~%s"):format(ns.Mins(way.secs)))
+        local boat = WayTitle(way.legs):find("^Boat") or WayTitle(way.legs):find("^Zeppelin")
+        r.sub:SetText(Fps(way.learn) .. (boat and ". The time counts a wait at the dock." or "."))
+        -- (the quicker of the two, to start with)
+        local quick = (o.alt.secs < o.main.secs) and "alt" or "main"
+        r.cb:SetChecked(pick == quick)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 12, y)
+        r:Show()
+        y = y - 20 - math.max(14, r.sub:GetStringHeight()) - 8
+    end
+    alt:SetHeight(-y + 44)
+    -- (asked: not again after a /reload)
+    ns.cdb.routeAsked = ns.cdb.routeAsked or {}
+    ns.cdb.routeAsked[o.key] = true
+    alt:Show()
+end
+
+----------------------------------------------------------------------
+-- Quests another addon took for you (Zygor, Questie, Leatrix: "accept
+-- quests automatically"). The game does not say who pressed Accept, but
+-- an addon does it the moment the quest window opens - no one reads and
+-- clicks that fast. While you follow Dungeon Ready: as soon as the quest
+-- window is closed, a box lists the ones that are not part of your plan,
+-- ready to drop (a quest of another dungeon is listed, but not ticked).
+----------------------------------------------------------------------
+local AUTO_FAST = 1.2  -- seconds from the quest window to Accept: an addon
+local detailAt = -100
+local autoTaken = {}   -- quest ID -> { at = where }
+local autoBox, autoRows = nil, {}
+IP._autoRows = autoRows
+local AUTO_W = 340
+
+local function Following()
+    return ns.db.autoQuestPopup ~= false and (next(ns.cdb.selected) ~= nil or ns.cdb.sideTrip ~= nil)
+end
+
+-- part of your plan (a chosen dungeon or extra, or the side trip)?
+local function InPlan(q, title)
+    local d = ns.Quests.Owner(q, title)
+    if not d then return false end
+    if ns.cdb.selected[d.key] then return true, d end
+    local st = ns.cdb.sideTrip
+    if st and st.key == d.key then return true, d end
+    return false, d
+end
+
+local function BuildAuto()
+    autoBox = CreateFrame("Frame", "DungeonReadyAutoQuestPopup", UIParent)
+    autoBox:SetSize(AUTO_W, 120)
+    autoBox:SetFrameStrata("DIALOG")
+    UI.Backdrop(autoBox)
+    autoBox:SetMovable(true)
+    autoBox:SetClampedToScreen(true)
+    local p = ns.db.autoQuestPopupPos
+    if p then autoBox:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else autoBox:SetPoint("TOP", UIParent, "TOP", 0, -240) end
+    autoBox:EnableMouse(true)
+    autoBox:RegisterForDrag("LeftButton")
+    autoBox:SetScript("OnDragStart", function() autoBox:StartMoving() end)
+    autoBox:SetScript("OnDragStop", function()
+        autoBox:StopMovingOrSizing()
+        local a, _, b, x, y = autoBox:GetPoint()
+        ns.db.autoQuestPopupPos = { a, b, x, y }
+    end)
+    autoBox.head = UI.Text(autoBox, 12, C.goldL)
+    autoBox.head:SetPoint("TOPLEFT", 14, -12)
+    autoBox.head:SetPoint("RIGHT", -28, 0)
+    autoBox.head:SetText("Quests taken by another addon")
+    autoBox.text = UI.Text(autoBox, 11, C.text)
+    autoBox.text:SetPoint("TOPLEFT", 14, -32)
+    autoBox.text:SetWidth(AUTO_W - 28)
+    autoBox.text:SetText("These were accepted automatically and are not part of your plan:")
+    local function Done()
+        for _, r in ipairs(autoRows) do if r.q then autoTaken[r.q] = nil end end
+        autoBox:Hide()
+    end
+    local close = CreateFrame("Button", nil, autoBox, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", Done)
+    tinsert(UISpecialFrames, "DungeonReadyAutoQuestPopup")
+    autoBox:SetScript("OnHide", function()
+        for _, r in ipairs(autoRows) do if r.q then autoTaken[r.q] = nil end end
+    end)
+    autoBox.drop = UI.Button(autoBox, "Abandon checked", 130, 22, function()
+        local n = 0
+        for _, r in ipairs(autoRows) do
+            if r:IsShown() and r.q and r.cb:GetChecked() then
+                if ns.Quests.Abandon(r.q) then n = n + 1 end
+            end
+        end
+        if n > 0 then ns.Print("abandoned %d quest(s).", n) end
+        Done()
+    end)
+    autoBox.keep = UI.Button(autoBox, "Keep them", 100, 22, Done)
+    autoBox.drop:SetPoint("BOTTOMLEFT", 14, 12)
+    autoBox.keep:SetPoint("LEFT", autoBox.drop, "RIGHT", 8, 0)
+    autoBox:Hide()
+end
+
+local function AutoRow(i)
+    local r = autoRows[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, autoBox)
+    r:SetSize(AUTO_W - 28, 22)
+    r.cb = CreateFrame("CheckButton", nil, r, "UICheckButtonTemplate")
+    r.cb:SetSize(22, 22)
+    r.cb:SetPoint("LEFT", 0, 0)
+    r.title = UI.Text(r, 11, C.goldL)
+    r.title:SetPoint("LEFT", r.cb, "RIGHT", 4, 0)
+    r.title:SetWidth(AUTO_W - 60)
+    r.title:SetWordWrap(false)
+    autoRows[i] = r
+    return r
+end
+
+function IP.AutoDebug()
+    ns.Print("quests taken lately (seconds from the quest window to Accept; under %.1f = an addon):", AUTO_FAST)
+    for _, it in ipairs(IP.autoLog or {}) do
+        local e = ns.Quests.LogEntry(it.q)
+        ns.Print("  %s (%d): %.2f s%s%s", e and e.title or "?", it.q, it.dt, it.follow and "" or " - not following a plan",
+            autoTaken[it.q] and " - in the box" or "")
+    end
+    if not IP.autoLog then ns.Print("  none since the last /reload") end
+end
+
+function IP.CheckAuto()
+    if not next(autoTaken) then return end
+    if not Following() then wipe(autoTaken) return end
+    if InCombatLockdown() or (QuestFrame and QuestFrame:IsShown()) or (GossipFrame and GossipFrame:IsShown()) then return end
+    local G = ns.Geo
+    local me = G.PlayerPos()
+    local list = {}
+    for q, it in pairs(autoTaken) do
+        local e = ns.Quests.LogEntry(q)
+        if not e then
+            autoTaken[q] = nil -- gone from the log already
+        else
+            local plan, d = InPlan(q, e.title)
+            if plan then
+                autoTaken[q] = nil
+            else
+                list[#list + 1] = { q = q, title = e.title, d = d }
+            end
+        end
+    end
+    if #list == 0 then return end
+    table.sort(list, function(a, b) return (a.d and 1 or 0) < (b.d and 1 or 0) end)
+    -- (the same list already up: leave your ticks as they are)
+    local ids = {}
+    for _, it in ipairs(list) do ids[#ids + 1] = it.q end
+    local key = table.concat(ids, ",")
+    if autoBox and autoBox:IsShown() and autoBox.key == key then return end
+    if not autoBox then BuildAuto() end
+    autoBox.key = key
+    for _, r in ipairs(autoRows) do r:Hide(); r.q = nil end
+    local y = -32 - autoBox.text:GetStringHeight() - 6
+    for i, it in ipairs(list) do
+        local r = AutoRow(i)
+        r.q = it.q
+        r.title:SetText(it.d and ("%s  |cff9d9d9d(for %s)|r"):format(it.title, it.d.name) or it.title)
+        r.cb:SetChecked(not it.d)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 12, y)
+        r:Show()
+        y = y - 24
+    end
+    autoBox:SetHeight(-y + 44)
+    autoBox:Show()
+end
+
+----------------------------------------------------------------------
+-- Fatigue on a swim we know (the coast to Booty Bay): a box under the
+-- fatigue bar that says it is fine as long as you follow the arrow - or
+-- warns when you drift out to sea, off the route
+----------------------------------------------------------------------
+local fat, fatTicker
+local OFF_ROUTE = 60 -- yards from the swim's points: drifting off it
+-- how far you are from the swim routes (the ways marked as swims)
+local function SwimDist()
+    local me = ns.Geo.PlayerPos()
+    if not me then return end
+    local best
+    for key in pairs(ns.VIA_SWIM or {}) do
+        local list = ns.VIAS[key] or {}
+        for i = 2, #list do
+            local a, b = ns.Geo.Pos(list[i - 1]), ns.Geo.Pos(list[i])
+            if a and b and a.cont == me.cont then
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local len2 = dx * dx + dy * dy
+                local t = len2 > 0 and math.max(0, math.min(1, ((me.wx - a.wx) * dx + (me.wy - a.wy) * dy) / len2)) or 0
+                local px, py = a.wx + t * dx, a.wy + t * dy
+                local d = math.sqrt((me.wx - px) ^ 2 + (me.wy - py) ^ 2)
+                if not best or d < best then best = d end
+            end
+        end
+    end
+    return best
+end
+
+-- on (or near) a swim we know: its leg is next, or you swim close to it
+local function OnSwim()
+    local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
+    if legs and legs[1] and legs[1].kind == "swim" then return true end
+    local d = SwimDist()
+    return d and d < 400
+end
+
+local function OffRoute()
+    local d = SwimDist()
+    return d and d > OFF_ROUTE
+end
+
+local function ShowFatigue()
+    if not fat then
+        fat = CreateFrame("Frame", "DungeonReadyFatigueBox", UIParent)
+        fat:SetSize(300, 62)
+        fat:SetFrameStrata("HIGH")
+        UI.Backdrop(fat)
+        local anchor = _G.MirrorTimer1 or UIParent
+        if anchor == UIParent then fat:SetPoint("TOP", UIParent, "TOP", 0, -120)
+        else fat:SetPoint("TOP", anchor, "BOTTOM", 0, -6) end
+        fat.title = UI.Text(fat, 13, C.goldL)
+        fat.title:SetPoint("TOP", 0, -9)
+        fat.text = UI.Text(fat, 11, C.text)
+        fat.text:SetPoint("TOP", fat.title, "BOTTOM", 0, -4)
+        fat.text:SetWidth(280)
+        fat.text:SetJustifyH("CENTER")
+    end
+    if OffRoute() then
+        fat.title:SetText("|cffff7a6aYou are off the swim route|r")
+        fat.text:SetText("Turn toward the arrow (the shore) now.")
+    else
+        fat.title:SetText("|cff7fd17fFatigue is normal on this swim|r")
+        fat.text:SetText("Keep swimming toward the arrow - it passes. You get it twice on the way, both safe.")
+    end
+    fat:Show()
+end
+
+local function HideFatigue()
+    if fat then fat:Hide() end
+    if fatTicker then fatTicker:Cancel(); fatTicker = nil end
+end
+
 function IP:Init()
+    ns:On("MIRROR_TIMER_START", function(timer)
+        if timer ~= "EXHAUSTION" or not OnSwim() then return end
+        ShowFatigue()
+        if not fatTicker and C_Timer and C_Timer.NewTicker then
+            fatTicker = C_Timer.NewTicker(1, function() ns.Safe("fatigue box", ShowFatigue) end)
+        end
+    end)
+    ns:On("MIRROR_TIMER_STOP", function(timer) if timer == "EXHAUSTION" then HideFatigue() end end)
+    -- (after a /reload in the middle of it: the bar is already up)
+    C_Timer.After(4, function()
+        for i = 1, 3 do
+            local ok, timer, _, _, _, paused = pcall(GetMirrorTimerInfo, i)
+            if ok and timer == "EXHAUSTION" and OnSwim() then
+                ns.Safe("fatigue box", ShowFatigue)
+                if not fatTicker and C_Timer.NewTicker then
+                    fatTicker = C_Timer.NewTicker(1, function()
+                        local ok2, t2 = pcall(GetMirrorTimerInfo, i)
+                        if not ok2 or t2 ~= "EXHAUSTION" then HideFatigue() else ns.Safe("fatigue box", ShowFatigue) end
+                    end)
+                end
+            end
+        end
+    end)
     ns:On("UNIT_AURA", function(unit) if unit == "player" then IP.CheckAura() end end)
     ns:On("PLAYER_REGEN_ENABLED", function() IP.CheckAura() end)
     ns:On("UNIT_SPELLCAST_CHANNEL_STOP", function(unit) if unit == "player" then C_Timer.After(0.3, IP.CheckAura) end end)
@@ -347,6 +1077,37 @@ function IP:Init()
     end
     ns:On("PLAYER_REGEN_ENABLED", function() if IP.pending then Soon() end end)
     C_Timer.After(3, IP.Check)
+    -- an open hand-in of the side trip: how to get it done
+    if C_Timer.NewTicker then
+        C_Timer.NewTicker(2, function()
+            ns.Safe("side choice", IP.CheckChoice)
+            ns.Safe("side tick", SideTick)
+            ns.Safe("alt way", IP.CheckAlt)
+            local st = ns.cdb.sideTrip
+            if st and st.mode == "hearth" and not st.hearthDone then ns.Safe("side hearth", IP.CheckHearth) end
+        end)
+    end
+    -- quests another addon took for you
+    ns:On("QUEST_DETAIL", function() detailAt = GetTime() end)
+    ns:On("QUEST_ACCEPTED", function(a, b)
+        local q = (type(b) == "number" and b > 0) and b or a
+        if type(q) ~= "number" then return end
+        local dt = GetTime() - detailAt
+        -- (the last few, for /dr autoq)
+        IP.autoLog = IP.autoLog or {}
+        table.insert(IP.autoLog, { q = q, dt = dt, follow = Following() })
+        if #IP.autoLog > 6 then table.remove(IP.autoLog, 1) end
+        if dt < AUTO_FAST and Following() then
+            autoTaken[q] = { at = ns.Geo.PlayerPos() }
+        end
+    end)
+    if C_Timer.NewTicker then
+        C_Timer.NewTicker(1, function() if next(autoTaken) then ns.Safe("auto quest box", IP.CheckAuto) end end)
+    end
+    -- quests of a dungeon you have not chosen, right where you are
+    if C_Timer.NewTicker then
+        C_Timer.NewTicker(3, function() ns.Safe("side popup", IP.CheckSide) end)
+    end
 end
 
 -- when the trip changes (a dungeon picked): look again

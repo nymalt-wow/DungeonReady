@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.80"
+ns.VERSION = "0.11.133"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -40,6 +40,16 @@ local function LogError(tag, err)
 end
 ns.LogError = LogError
 
+-- the developer's own tools (recording ways, flight map dumps, timings in
+-- the chat): only with the Dungeon Ready (dev) addon on. Everyone else
+-- gets the guide - and a way to send an error report.
+function ns.IsDev()
+    local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    return f and f("DungeonReadyDev") and true or false
+end
+local DEV_CMDS = { ["debug mark"] = true, nofly = true, taxi = true, autoq = true, here = true, rec = true,
+    route = true, pin = true, pass = true, via = true }
+
 -- call fn safely: errors logged (see above), slow calls noted
 function ns.Safe(tag, fn, ...)
     if broken[tag] then return end
@@ -53,7 +63,7 @@ function ns.Safe(tag, fn, ...)
             local sl = ns.db.slow[tag] or { count = 0, max = 0 }
             sl.count, sl.max, sl.version = sl.count + 1, math.max(sl.max, ms), ns.VERSION
             ns.db.slow[tag] = sl
-            if ms > 250 and not warned[tag] then
+            if ms > 250 and not warned[tag] and ns.IsDev() then
                 warned[tag] = true
                 ns.Print("|cffff9050%s took %d ms (noted for the developer).|r", tag, ms)
             end
@@ -125,6 +135,9 @@ local DB_DEFAULTS = {
     markNpc = true,         -- nameplate arrow on the NPC you look for
     autoGossip = true,      -- choose the talk option a quest step needs
     hearthPopup = true,     -- a hearthstone button when it is the quickest way
+    sidePopup = true,
+    altPopup = true,        -- ask when two ways are about as quick (each its own flight path)
+    autoQuestPopup = true,  -- list quests another addon took that are not in your plan       -- offer quests of other dungeons that start where you are
     raidMarker = 4,         -- set by the Target button (1 star ... 8 skull)
     alertSound = true,      -- sound + chat line when that NPC is close
     includeOptional = false,-- long chains and rare drops in the route too
@@ -285,6 +298,20 @@ ns:On("PLAYER_LOGOUT", function() ns.loggingOut = true end)
 -- Every step gets a stable uid: "<dungeon>:<quest>:<type>:<n>"
 ----------------------------------------------------------------------
 ns.dungeons, ns.dungeonOrder = {}, {}
+
+-- a step's time from the step before (recorded on foot), and whether a
+-- journey that depends on how you travel comes on top
+function ns.StepEst(s)
+    local v = s and s.est
+    if type(v) == "table" then v = v[ns.PlayerFaction() or "?"] end
+    if type(v) ~= "number" then return end
+    return v, s.trip, s.estNote
+end
+function ns.Mins(sec)
+    local m = math.floor((sec or 0) / 60 + 0.5)
+    if m >= 60 then return ("%d h %d min"):format(math.floor(m / 60), m % 60) end
+    return ("%d min"):format(math.max(1, m))
+end
 function ns.BuildData()
     if ns.AddExtraSteps then ns.AddExtraSteps() end
     for _, d in ipairs(ns.DUNGEON_LIST or {}) do
@@ -361,6 +388,12 @@ end
 SLASH_DUNGEONREADY1, SLASH_DUNGEONREADY2 = "/dr", "/dungeonready"
 SlashCmdList.DUNGEONREADY = function(msg)
     msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+    -- (developer tools: only with the dev addon on)
+    local first = (msg or ""):lower():match("^(%S+)") or ""
+    if (DEV_CMDS[first] or DEV_CMDS[(msg or ""):lower()]) and not ns.IsDev() then
+        ns.Print("that is a developer tool (it needs the Dungeon Ready dev addon). Found a problem? |cffe8b04a/dr report|r")
+        return
+    end
     if msg == "" then
         -- the guide while there is something to do; else the dungeon list
         if #ns.Planner.Selected() > 0 and ns.Planner.Current() then ns.Guide:Show() else ns.Picker:Toggle() end
@@ -392,9 +425,31 @@ SlashCmdList.DUNGEONREADY = function(msg)
         for k, e in pairs(ns.db.errors or {}) do n = n + 1; ns.Print("%dx %s", e.count or 0, k) end
         for k, sl in pairs(ns.db.slow or {}) do ns.Print("slow: %s %dx, max %d ms", k, sl.count, sl.max) end
         if n == 0 then ns.Print("no errors noted.") end
+    elseif msg == "report" then
+        -- a report to copy and send: version, errors, slow parts
+        if ns.Report then ns.Report() end
     elseif msg == "errors clear" then
         ns.db.errors, ns.db.slow = nil, nil
         ns.Print("error notes cleared.")
+    elseif msg == "nofly" then
+        -- the flight the guide gives you does not go (no direct path): plan without it
+        ns.Travel.NoPathNow()
+    elseif msg == "taxi" then
+        -- what the flight map says (for "no direct path")
+        local map = GetTaxiMapID and GetTaxiMapID()
+        ns.Print("flight map %s:", tostring(map))
+        for _, n in ipairs((map and C_TaxiMap and ns.Try(C_TaxiMap.GetAllTaxiNodes, map)) or {}) do
+            ns.Print("  %s (%s): state %s, slot %s", tostring(n.name), tostring(n.nodeID), tostring(n.state), tostring(n.slotIndex))
+        end
+        for k in pairs(ns.cdb.flightNoPath or {}) do ns.Print("  no path: %s", k) end
+    elseif msg == "autoq" then
+        ns.ItemPopup.AutoDebug()
+    elseif msg == "side stop" then
+        if ns.cdb.sideTrip then ns.Planner.EndSide(true); ns.Print("side trip stopped - back to your plan.")
+        else ns.Print("no side trip going on.") end
+    elseif msg == "side reset" then
+        ns.cdb.sideNever = nil
+        ns.Print("side-trip offers come again for every dungeon.")
     elseif msg == "popup reset" then
         ns.ItemPopup.ResetPosition()
         ns.Print("the quest item window is back in the middle of the screen.")
@@ -431,8 +486,64 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.Print("/dr plates - arrow over the quest NPC (friendly nameplates on/off)")
         ns.Print("/dr replan - rebuild route   /dr flights - known flight paths   /dr reset - clear manual checks")
         ns.Print("/dr options - settings (also in Options > AddOns > Dungeon Ready)")
-        ns.Print("/dr pass - mark the pass (or cave entrance) you stand in; saved when you ride through")
         ns.Print("/dr group - who in your group uses Dungeon Ready   /dr guild - who in your guild does")
-        ns.Print("/dr via - save a way point on the way to the current target (tunnels, stairs); /dr via new | undo | clear")
+        ns.Print("/dr report - an error report to copy and send to the developer")
+        if ns.IsDev() then
+            ns.Print("dev: /dr rec, /dr via, /dr pass, /dr taxi, /dr autoq, /dr route, /dr here, /dr pin, /dr nofly, /dr debug mark")
+        end
     end
+end
+
+----------------------------------------------------------------------
+-- /dr report: a window with the error report, ready to copy (Ctrl+C)
+----------------------------------------------------------------------
+local reportFrame
+function ns.Report()
+    local lines = { ("Dungeon Ready %s - %s %s, level %s"):format(ns.VERSION, tostring(ns.PlayerFaction()),
+        tostring(ns.PlayerClass and ns.PlayerClass()), tostring(UnitLevel("player"))) }
+    local n = 0
+    for k, e in pairs(ns.db.errors or {}) do
+        n = n + 1
+        lines[#lines + 1] = ("%dx %s (%s)"):format(e.count or 0, k, tostring(e.version or "?"))
+        if e.stack then lines[#lines + 1] = "   " .. tostring(e.stack):gsub("\n", "\n   ") end
+    end
+    for k, sl in pairs(ns.db.slow or {}) do
+        lines[#lines + 1] = ("slow: %s %dx, max %d ms (%s)"):format(k, sl.count, sl.max, tostring(sl.version or "?"))
+    end
+    if n == 0 and not next(ns.db.slow or {}) then lines[#lines + 1] = "no errors noted" end
+    local text = table.concat(lines, "\n")
+    if not reportFrame then
+        local f = CreateFrame("Frame", "DungeonReadyReport", UIParent, "BackdropTemplate")
+        f:SetSize(560, 320)
+        f:SetPoint("CENTER")
+        f:SetFrameStrata("DIALOG")
+        if ns.UI and ns.UI.Backdrop then ns.UI.Backdrop(f) end
+        f:EnableMouse(true)
+        f:SetMovable(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", f.StartMoving)
+        f:SetScript("OnDragStop", f.StopMovingOrSizing)
+        local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", 14, -12)
+        title:SetText("Dungeon Ready - error report: Ctrl+C to copy, then send it to the developer")
+        local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", 2, 2)
+        local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+        sf:SetPoint("TOPLEFT", 14, -34)
+        sf:SetPoint("BOTTOMRIGHT", -32, 14)
+        local eb = CreateFrame("EditBox", nil, sf)
+        eb:SetMultiLine(true)
+        eb:SetFontObject(ChatFontNormal)
+        eb:SetWidth(500)
+        eb:SetAutoFocus(true)
+        eb:SetScript("OnEscapePressed", function() f:Hide() end)
+        sf:SetScrollChild(eb)
+        f.eb = eb
+        tinsert(UISpecialFrames, "DungeonReadyReport")
+        reportFrame = f
+    end
+    reportFrame.eb:SetText(text)
+    reportFrame:Show()
+    reportFrame.eb:SetFocus()
+    reportFrame.eb:HighlightText()
 end

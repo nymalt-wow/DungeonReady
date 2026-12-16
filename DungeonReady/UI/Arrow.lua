@@ -43,10 +43,18 @@ local function Build()
     frame.dist:SetPoint("TOP", frame.name, "BOTTOM", 0, -1)
 
     local acc = 0
+    local check = 0
     frame:SetScript("OnUpdate", function(self, el)
         acc = acc + el
         if acc < 0.05 then return end
+        check = check + acc
         acc = 0
+        -- nothing left to point at (the last step done, the extra taken off
+        -- the list): the arrow goes, whatever was left behind
+        if check > 1 then
+            check = 0
+            if ns.Guide and ns.Guide.HasTarget and not ns.Guide.HasTarget() then A.Clear() return end
+        end
         A.Update()
     end)
     frame:Hide()
@@ -105,6 +113,9 @@ A.Clock = Clock
 -- form...); in the air: when you land
 function A.DistText(d)
     local text = d >= 1000 and ("%.1f km"):format(d / 1000) or ("%d yd"):format(d)
+    -- on a way: the time is for all of it, to its end (Pocket Litter), not
+    -- just to the next point
+    local rest = target and ns.Guide and ns.Guide.RestFor and ns.Guide.RestFor(target.map, target.x, target.y)
     local T = ns.Travel
     local left, where, guess = T.FlightLeft()
     if left then
@@ -112,11 +123,13 @@ function A.DistText(d)
         return ("%s  |cff9d9d9d·|r  |cffffd100%s|r"):format(text, when)
     end
     local sp = T.SpeedNow()
-    if sp and sp > 0 and d >= 30 then
+    if sp and sp > 0 and rest and rest > 0 then
+        text = text .. ("  |cff9d9d9d~%s in all|r"):format(Clock((d + rest) / sp))
+    elseif sp and sp > 0 and d >= 30 then
         text = text .. ("  |cff9d9d9d~%s|r"):format(Clock(d / sp))
     end
     -- a long way on foot with a mount in the bags
-    if d >= 300 and T.HasMount() and IsOutdoors and IsOutdoors() and not (IsMounted and IsMounted())
+    if (d + (rest or 0)) >= 300 and T.HasMount() and IsOutdoors and IsOutdoors() and not (IsMounted and IsMounted())
         and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
         text = text .. "  |cffff9040mount up|r"
     end
@@ -163,6 +176,7 @@ function A.ResetPosition()
     if frame then frame:ClearAllPoints(); frame:SetPoint("TOP", 0, -120) end
 end
 
+function A.TargetForTest() return target and target.title end
 function A.Clear()
     target = nil
     if frame then frame:Hide() end

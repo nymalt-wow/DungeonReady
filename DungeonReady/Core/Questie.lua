@@ -30,6 +30,15 @@ local function Query(kind, id, key)
     if ok then return v end
 end
 
+-- can you take this quest now? Questie knows more than we do (quests that
+-- shut each other out, race and class, groups of prerequisites). nil when
+-- Questie is not there or cannot say.
+function Q.IsDoable(q)
+    if not Ready() or type(DB.IsDoable) ~= "function" then return nil end
+    local ok, v = pcall(DB.IsDoable, q)
+    if ok and v ~= nil then return v and true or false end
+end
+
 function Q.RequiredLevel(q) return Query("QueryQuestSingle", q, "requiredLevel") end
 function Q.QuestLevel(q) return Query("QueryQuestSingle", q, "questLevel") end
 function Q.QuestName(q) return Query("QueryQuestSingle", q, "name") end

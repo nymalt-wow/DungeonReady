@@ -118,7 +118,31 @@ local function AutoGossip()
     end
 end
 
+-- items worth a line in the chat when they turn up in your bags (the
+-- mallet for Gahz'rilla), chosen as part of the plan or not
+local ITEM_NEWS = {
+    [9241] = "|cffffd100Sacred Mallet|r looted - next: use it by the Altar of Jintha'Alor, on the top tier of Jintha'Alor (The Hinterlands 59, 77).",
+    [9240] = "|cffffd100Mallet of Zul'Farrak|r made - ready for Gahz'rilla (use it at the gong in Zul'Farrak).",
+}
+local itemSeen
+local function ItemNews()
+    if not GetItemCount then return end
+    local first = not itemSeen
+    itemSeen = itemSeen or {}
+    for id, text in pairs(ITEM_NEWS) do
+        local n = ns.Try(GetItemCount, id, true) or 0
+        if not first and n > (itemSeen[id] or 0) then ns.Print(text) end
+        itemSeen[id] = n
+    end
+end
+Q.ItemNews = ItemNews
+
 function Q:Init()
+    ns:On("BAG_UPDATE_DELAYED", function() ns.Safe("item news", ItemNews) end)
+    C_Timer.After(5, function()
+        ns.Safe("item news", ItemNews)
+        if ns.Picker and ns.Picker.AskPending then ns.Safe("ask option", ns.Picker.AskPending) end
+    end)
     ns:On("GOSSIP_SHOW", function() C_Timer.After(0.05, function() ns.Safe("auto gossip", AutoGossip) end) end)
     for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "UNIT_QUEST_LOG_CHANGED" }) do
         ns:On(e, function() Invalidate(); ns.RequestUpdate(0.4) end)
@@ -167,6 +191,47 @@ local function Entry(q, d)
         ns.cdb.questAlias[q] = e.id
         return e
     end
+end
+
+-- your quest log entry for a quest ID ({ index, id, title, complete })
+function Q.LogEntry(id) ScanLog(); return logByID[id] end
+Q.Norm = Norm
+
+-- the dungeon (or extra) a quest belongs to, by ID or title
+local ownerByTitle
+function Q.Owner(id, title)
+    if not ownerByTitle then
+        ownerByTitle = {}
+        for _, d in pairs(ns.dungeons) do
+            for _, s in ipairs(d.steps) do
+                if s.quest and s.quest > 0 then
+                    ownerByTitle[s.quest] = ownerByTitle[s.quest] or d
+                    local n = Norm(ns.QuestTitle(s.quest, d))
+                    if n then ownerByTitle[n] = ownerByTitle[n] or d end
+                end
+            end
+        end
+    end
+    return (id and ownerByTitle[id]) or (title and ownerByTitle[Norm(title) or false])
+end
+
+-- drop a quest from your log (as "Abandon" in the quest log)
+function Q.Abandon(id)
+    local e = Q.LogEntry(id)
+    if not e then return false end
+    local ok = pcall(function()
+        if C_QuestLog and C_QuestLog.SetSelectedQuest and C_QuestLog.SetAbandonQuest and C_QuestLog.AbandonQuest then
+            C_QuestLog.SetSelectedQuest(id)
+            C_QuestLog.SetAbandonQuest()
+            C_QuestLog.AbandonQuest()
+        else
+            SelectQuestLogEntry(e.index)
+            SetAbandonQuest()
+            AbandonQuest()
+        end
+    end)
+    Invalidate()
+    return ok
 end
 
 local guideQuests
@@ -275,6 +340,7 @@ end
 --  accept: quest in log or turned in; do: objectives done or turned in;
 --  talk/turnin: turned in
 -- the quest-log line that belongs to a "do" step: (text, finished)
+local SKIP_WORDS = { use = true, the = true, check = true, talk = true, kill = true, pick = true, get = true, collect = true, ["and"] = true, ["for"] = true }
 function Q.ObjectiveFor(s)
     local objs = s and s.quest and Q.Objectives(s.quest)
     if not objs or #objs == 0 then return end
@@ -287,12 +353,40 @@ function Q.ObjectiveFor(s)
             if o.text and o.text:lower():find(want, 1, true) then return o.text, o.done end
         end
     end
+    -- (worded differently: "Use First Witherbark Cage" is the objective
+    -- "Check First Cage" - the one with most words in common, if only one)
+    local function Words(str)
+        local w = {}
+        for word in str:lower():gmatch("%a+") do
+            if #word >= 3 and not SKIP_WORDS[word] then w[word:gsub("s$", "")] = true end
+        end
+        return w
+    end
+    local mine = Words(s.text or "")
+    local best, bestN, tie = nil, 0, false
+    for _, o in ipairs(objs) do
+        local n = 0
+        for word in pairs(Words(o.text or "")) do if mine[word] then n = n + 1 end end
+        if n > bestN then best, bestN, tie = o, n, false elseif n == bestN and n > 0 then tie = true end
+    end
+    if best and not tie then return best.text, best.done end
     if #objs == 1 then return objs[1].text, objs[1].done end
+end
+
+-- one of these items in your bags (or bank)
+function Q.HasItem(list)
+    for _, id in ipairs(list or {}) do
+        local n = GetItemCount and ns.Try(GetItemCount, id, true)
+        if n and n > 0 then return true end
+    end
+    return false
 end
 
 function Q.StepDone(s)
     local m = ns.cdb.manual[s.uid]
     if m ~= nil then return m end
+    -- (a step done by having an item: the Sacred Mallet, the Mallet)
+    if s.haveItem then return ns.cdb.skipQuest[s.quest] or Q.HasItem(s.haveItem) end
     if ns.cdb.skipQuest[s.quest] then return true end
     if s.doneBy then
         for _, q in ipairs(s.doneBy) do

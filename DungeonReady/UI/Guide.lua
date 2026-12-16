@@ -15,7 +15,29 @@ local COLLAPSED = 38 -- height of the header bar alone
 local frame, bar, prog
 local cur = {}       -- widgets of the current step
 local legRows, nextRows, warnRows, wayRows, grpRows, shopRows = {}, {}, {}, {}, {}, {}
+GD._nextRows = nextRows
 local current, legs, legsFrom, lastStepUid
+
+-- a step's text: the short one from afar, the how-to when you are close
+-- (nearText, within 300 yd: the climb up the wall); a tip only where it
+-- matters (tipNear = { map, x, y, r }: leaving the dam)
+local NEAR_TEXT = 300
+local function Near(map, x, y, r)
+    local me = G.PlayerPos()
+    local p = map and G.Pos({ map = map, x = x, y = y })
+    return me and p and p.cont == me.cont and G.Dist(me, p) <= r
+end
+local function StepText(e)
+    if e.nearText and e.map and Near(e.map, e.x, e.y, NEAR_TEXT) then return e.nearText end
+    return e.text
+end
+local function StepTip(e)
+    local t = e.tipNear
+    if not e.tip then return nil end
+    if t == true then t = { e.map, e.x, e.y, 100 } end -- (by the step itself)
+    if t and not Near(t[1], t[2], t[3], t[4] or 400) then return nil end
+    return e.tip
+end
 
 local function StepParts(e)
     local d = e.dungeon
@@ -41,7 +63,7 @@ local function StepParts(e)
         return ("Accept %s%s|r"):format(UI.Hex(C.goldL), title or "?"),
             (e.text or (npcName and ("from " .. npcName)) or "") .. (note and ("\n|cffffb84d! " .. note.text .. "|r") or "")
     elseif e.type == "turnin" then
-        local sub = (e.text or (npcName and ("to " .. npcName)) or "") .. (e.tip and ("\n|cff9d9d9d" .. e.tip .. "|r") or "")
+        local sub = (StepText(e) or (npcName and ("to " .. npcName)) or "") .. (StepTip(e) and ("\n|cff9d9d9d" .. StepTip(e) .. "|r") or "")
         if e.inside then
             -- the quest giver is only in the dungeon: walk out and it is a second run
             sub = sub .. "\n|cffffb84d! Hand it in before you leave - " .. (npcName or "the quest giver") .. " is only in here.|r"
@@ -52,11 +74,13 @@ local function StepParts(e)
     else
         local sub = e.text or ""
         local note = e.quest and ns.QUEST_NOTES and ns.QUEST_NOTES[e.quest]
+        local tip = StepTip(e)
         if note then sub = sub .. "\n|cffffb84d! " .. note.text .. "|r" end
         if e.spots then
             sub = sub .. ("\n|cff9d9d9dSpread over %d spots: the arrow takes you to the nearest one you have not checked%s.|r")
                 :format(#e.spots, QuestieLoader and " (Questie shows them on the minimap)" or "")
         end
+        if tip then sub = sub .. "\n|cff9d9d9d" .. tip .. "|r" end
         return ("%s%s|r"):format(UI.Hex(C.goldL), title or "Objective"), sub
     end
 end
@@ -83,7 +107,7 @@ local function InsideLine(e)
     local from = (e.text or ""):match("%s%-%s(.+)$")
     if from then
         from = from:gsub("^drops from ", ""):gsub("^dropped by ", "")
-        if #from > 70 then from = from:sub(1, 68) .. "…" end
+        if #from > 70 then from = from:sub(1, 68) .. "..." end
     end
     local prog, done = Progress(e)
     local count = prog and prog:match("(%d+%s*/%s*%d+)")
@@ -205,11 +229,8 @@ local function OnTheWay(e, target)
             end
         end
     end
-    -- dungeons you have not chosen: a quest of theirs right where you are
-    -- (one to pick up at your level, or one in your log)
-    for _, s in ipairs(GD.NearbyOther(me)) do
-        out[#out + 1] = s
-    end
+    -- (dungeons you have not chosen: not here - the side trip popup offers
+    -- their quests, with a guide to them)
     table.sort(out, function(a, b) return a.d < b.d end)
     while #out > 3 do table.remove(out) end
     return out
@@ -290,6 +311,14 @@ local function Build()
 
     prog = UI.Text(frame, 12, C.goldL)
     prog:SetPoint("TOPRIGHT", -14, -47)
+    -- on a side trip (quests of a dungeon you have not chosen): stop it
+    frame.sideStop = UI.Button(frame, "Stop", 42, 16, function()
+        PL.EndSide(true)
+        ns.Print("side trip stopped - back to your plan.")
+    end)
+    frame.sideStop:SetPoint("RIGHT", prog, "LEFT", -6, 0)
+    frame.sideStop.tip = "Stop the side trip and go back to your plan"
+    frame.sideStop:Hide()
     prog:SetJustifyH("RIGHT")
 
     bar = UI.Bar(frame, 6)
@@ -522,6 +551,10 @@ function GD:Layout()
     current = e
     GD.NoteCurrent(e)
     local done, total = PL.Progress()
+    local sDone, sTotal = PL.SideProgress()
+    local onSide = e and sTotal and PL.side and e.dungeon == PL.sideDungeon
+    if onSide then done, total = sDone, sTotal end
+    frame.sideStop:SetShown(onSide and true or false)
     prog:SetText(total > 0 and ("%d / %d"):format(done, total) or "")
     bar:SetValue(total > 0 and done / total or 0)
 
@@ -537,8 +570,25 @@ function GD:Layout()
         local what = e and inst and e.type ~= "enter" and not e.inside and "Leaving the dungeon"
             or e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
             or (e and e.phase == PL.AFTER and "Turning in") or "Collecting quests"
-        if active.extra then
-            frame.banner:SetText(("Extra: %s%s|r  |cff9d9d9d(lvl %s)|r"):format(UI.Hex(C.goldL), active.name, active.levels or "?"))
+        if onSide then
+            frame.banner:SetText(("Side trip: %s%s|r quests  |cff9d9d9d(lvl %s)|r"):format(UI.Hex(C.goldL), active.name, active.levels or "?"))
+        elseif active.extra then
+            -- about how long the rest takes: the recorded times of the steps
+            -- left (a journey on top shows as "+ trip")
+            local left, trip, any = 0, false, false
+            for _, n in ipairs(PL.route or {}) do
+                if n.dungeon == active and not PL.EntryDone(n) then
+                    local est, tr = ns.StepEst(n)
+                    if est then left, any = left + est, true end
+                    if tr then trip = true end
+                end
+            end
+            if any then
+                frame.banner:SetText(("Extra: %s%s|r  |cff9d9d9d~%s left%s|r"):format(UI.Hex(C.goldL), active.name,
+                    ns.Mins(left), trip and " + trip" or ""))
+            else
+                frame.banner:SetText(("Extra: %s%s|r  |cff9d9d9d(lvl %s)|r"):format(UI.Hex(C.goldL), active.name, active.levels or "?"))
+            end
         else
             frame.banner:SetText(("%s for %s%s|r  |cff9d9d9d(lvl %s)|r"):format(what, UI.Hex(C.goldL), active.name, active.levels or "?"))
         end
@@ -888,6 +938,9 @@ function GD:Layout()
                     end
                 end
                 if n.dungeon and n.dungeon.extra then t = "|cffe8b04a[Extra]|r " .. t end
+                -- about how long to get there (recorded), + a journey
+                local est, trip = ns.StepEst(n)
+                if est then t = t .. ("  |cff9d9d9d~%s%s|r"):format(ns.Mins(est), trip and " + trip" or "") end
                 r.text:SetText(t)
                 local np = Where(n)
                 r.right:SetText(right or (np and G.ZoneName(np.map)) or (n.inside and "dungeon" or ""))
@@ -1035,6 +1088,11 @@ local NET_LINK = 12   -- yards: points (and targets) this close are one place
 local OPEN_ON = 40    -- yards: on a way in open country (you never walk it exactly)
 local OPEN_ENTRY = 160 -- yards: further off such a way: still walk over to it
 local OPEN_JOIN = 80  -- yards: off a way in open country: walk to the best point ahead
+-- a way across open land with nothing to go round (no label like "Around
+-- Gol'Bolar Quarry"): gone off it far (mining, a fight), still back to
+-- the best point ahead - never all the way back to where it starts
+local OPEN_FAR = 1200
+local WIDE_SKIP = 30   -- yards out of your way for a point: it is behind you
 -- ways deep below where you walk (the tunnel under Ironforge): walking
 -- over them up in the city must not count as being on them
 local function DeepKey(k)
@@ -1051,7 +1109,8 @@ local function NetSig(db)
 end
 local BuildWayNet
 local function WayNet()
-    local sig = NetSig(ns.db.vias or {})
+    -- (some ways are only for a level and up: a new level, a new net)
+    local sig = NetSig(ns.db.vias or {}) .. ":" .. (UnitLevel("player") or 0)
     if not netCache or netSig ~= sig then
         netCache, netSig = { BuildWayNet() }, sig
         GD.toGoal = {}
@@ -1066,12 +1125,12 @@ function BuildWayNet()
     for k in pairs(db) do keys[k] = true end
     local nodes, edges = {}, {}
     local rid, starts, inFrom = 0, {}, {}
-    local open, label, deep
+    local open, label, deep, alt
     local function Node(v, kind)
         local pos = G.Pos(v)
         if not pos then return end
         nodes[#nodes + 1] = { pos = pos, v = { map = v.map, x = v.x, y = v.y, note = v.note }, kind = kind,
-            route = rid, open = open, label = label, deep = deep }
+            route = rid, open = open, label = label, deep = deep, wide = open and not label and not deep, alt = alt }
         return #nodes
     end
     local function Edge(a, b, both)
@@ -1081,12 +1140,16 @@ function BuildWayNet()
     for k in pairs(keys) do
         local list = db[k]
         if list == nil then list = seed[k] end
+        -- (a way for higher levels only: the left side of Thoradin's Wall)
+        local minLevel = (ns.VIA_MINLEVEL or {})[k]
+        if minLevel and (UnitLevel("player") or 1) < minLevel then list = nil end
         if list and #list > 0 then
             rid = rid + 1
             starts[rid] = BaseKey(k)
             open = (ns.VIA_OPEN or {})[BaseKey(k)] or (ns.VIA_OPEN or {})[k] or nil
             label = (ns.VIA_LABEL or {})[k] or (ns.VIA_LABEL or {})[BaseKey(k)]
             deep = DeepKey(k)
+            alt = (ns.VIA_ALT or {})[k] or nil
             local prev
             local both = (ns.VIA_BOTH or {})[k] or nil
             for j, v in ipairs(list) do
@@ -1105,7 +1168,9 @@ function BuildWayNet()
             for _, o in ipairs(nodes) do
                 if o.kind == "goal" and G.Dist(n.pos, o.pos) <= NET_LINK then n.entry = false break end
             end
-            if n.entry then inFrom[starts[n.route]] = true end
+            -- (a way that is one choice of several - from Southshore, when
+            -- you may come by Refuge Pointe as well - never sends you to its start)
+            if n.entry and not n.alt then inFrom[starts[n.route]] = true end
         end
     end
     for a = 1, #nodes do
@@ -1157,12 +1222,33 @@ local function NetPath(me, goal)
     -- cannot climb, so that costs ten times as much (used when it is all
     -- there is, like the bridge out of the dungeon)
     local BACK = 10
-    local adj = {}
-    local function Link(a, b, c, back)
-        adj[a] = adj[a] or {}; adj[a][#adj[a] + 1] = { b, c, c }
-        adj[b] = adj[b] or {}; adj[b][#adj[b] + 1] = { a, c * (back or 1), c }
+    -- (the links of the net: built once per net, copied per search - the
+    -- search adds you and the goal to it)
+    if GD.adjFor ~= edges then
+        local base = {}
+        local function L(a, b, c, back)
+            base[a] = base[a] or {}; base[a][#base[a] + 1] = { b, c, c }
+            base[b] = base[b] or {}; base[b][#base[b] + 1] = { a, c * (back or 1), c }
+        end
+        for _, e in ipairs(edges) do L(e[1], e[2], e[3], not e[4] and BACK or 1) end
+        GD.adjFor, GD.adjBase = edges, base
     end
-    for _, e in ipairs(edges) do Link(e[1], e[2], e[3], not e[4] and BACK or 1) end
+    local base = GD.adjBase
+    local adj = setmetatable({}, { __index = function(_, k) return base[k] end })
+    local function Own(k) -- (a copy before adding to it: the base stays as it is)
+        local t = rawget(adj, k)
+        if not t then
+            t = {}
+            for i, v in ipairs(base[k] or {}) do t[i] = v end
+            rawset(adj, k, t)
+        end
+        return t
+    end
+    local function Link(a, b, c, back)
+        local ta, tb = Own(a), Own(b)
+        ta[#ta + 1] = { b, c, c }
+        tb[#tb + 1] = { a, c * (back or 1), c }
+    end
     local START, GOAL = 0, -1
     -- you: on a path when you stand by a stretch of it. A stretch deep below
     -- counts only when you came along the way to it (from its top, or from
@@ -1189,7 +1275,7 @@ local function NetPath(me, goal)
             local openEdge = nodes[e[1]].open and nodes[e[2]].open
             if off <= (openEdge and OPEN_ON or NET_ON) then
                 on = true
-                if nodes[e[1]].deep or nodes[e[2]].deep then nowDeep[e[1]] = true; nowDeep[e[2]] = true end
+                nowDeep[e[1]] = true; nowDeep[e[2]] = true
                 -- back toward the start of a one-way stretch costs more too
                 adj[START] = adj[START] or {}
                 local toA, toB = off + t * e[3], off + (1 - t) * e[3]
@@ -1214,11 +1300,15 @@ local function NetPath(me, goal)
     end
     -- remember where in the deep ways you are (and the points next to it)
     if next(nowDeep) and not GD.netPathProbe then
+        -- (the stretches you are on, and points on the same spot: where one
+        -- way ends and the next begins - the swim and the way up from it)
         local near = {}
         for i in pairs(nowDeep) do near[i] = true end
         for _, e in ipairs(edges) do
-            if nowDeep[e[1]] then near[e[2]] = true end
-            if nowDeep[e[2]] then near[e[1]] = true end
+            if e[3] <= NET_LINK then
+                if nowDeep[e[1]] then near[e[2]] = true end
+                if nowDeep[e[2]] then near[e[1]] = true end
+            end
         end
         GD.deepTrack = { t = GetTime(), nodes = near }
     end
@@ -1276,6 +1366,32 @@ local function LabelText(label, target)
     return ("%s to %s"):format(label, target)
 end
 
+-- "Way to X (3/12)": which point of the whole way you are heading for, out
+-- of all of them - counting up as you go (the total is the most points
+-- left seen on the way to this target, so it holds still)
+local wayCount = {}
+local function WayStep(target, i, left)
+    local key = ("%s:%.1f:%.1f"):format(tostring(target.map), target.x or 0, target.y or 0)
+    local c = wayCount[key]
+    if not c or left - i + 1 > c then c = left - i + 1 end
+    wayCount[key] = c
+    return c - (left - i), c
+end
+
+-- how far it is from a point of a way on to the end of it (the target):
+-- the arrow and "Getting there" give the time for all of it, not just to
+-- the next point
+local viaRest = {}
+local function RestKey(map, x, y) return ("%s:%.2f:%.2f"):format(tostring(map), x or 0, y or 0) end
+function GD.RestFor(map, x, y) return viaRest[RestKey(map, x, y)] end
+local function PathRest(path, i, goalPos)
+    local rest = 0
+    for k = i, #path - 1 do rest = rest + G.Dist(path[k].pos, path[k + 1].pos) end
+    local last = path[#path]
+    if last and goalPos and last.pos.cont == goalPos.cont then rest = rest + G.Dist(last.pos, goalPos) end
+    return rest
+end
+
 local VIA_CLOSE = 20 -- yards: right by the target - no way to follow
 local function ViaTarget(p)
     local routes = GD.Routes(p)
@@ -1287,12 +1403,23 @@ local function ViaTarget(p)
     local goalPos = G.Pos(p)
     local path = goalPos and G.Dist(me, goalPos) > VIA_REACH and NetPath(me, goalPos)
     if path then
+        -- on a wide way in open land: a point you would have to turn back
+        -- for (you went round mobs, it is beside or behind you) is passed -
+        -- the next one is about as quick to walk to from here
+        local first = 1
+        while path[first + 1] and path[first].wide and path[first + 1].wide do
+            local a, b = path[first].pos, path[first + 1].pos
+            local detour = G.Dist(me, a) + G.Dist(a, b) - G.Dist(me, b)
+            if detour <= WIDE_SKIP then break end
+            first = first + 1
+        end
         for i, n in ipairs(path) do
             -- in open country a point is passed a bit sooner (you rarely hit it)
-            if G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
+            if i >= first and G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
                 local name = n.label and LabelText(n.label, p.name or "the target")
-                    or ("Way to %s (%d/%d)"):format(p.name or "the target", i, #path)
+                    or ("Way to %s (%d/%d)"):format(p.name or "the target", WayStep(p, i, #path))
                 if n.v.note then name = n.v.note .. "  |cff9d9d9d(" .. name .. ")|r" end
+                viaRest[RestKey(n.v.map, n.v.x, n.v.y)] = PathRest(path, i, goalPos)
                 return n.pos, { map = n.v.map, x = n.v.x, y = n.v.y, via = true, name = name }
             end
         end
@@ -1304,10 +1431,20 @@ local function ViaTarget(p)
     if goalPos then
         local best, bestCost
         local toGoal = ToGoal(goalPos)
+        -- (far off a wide way: back to it near where you left it - a bit
+        -- ahead is fine, but no short cut over to a point far along it,
+        -- the way may go round a ridge in between)
+        local nearW
+        for i, n in ipairs((WayNet())) do
+            if n.wide and n.kind ~= "goal" and n.pos.cont == me.cont and toGoal[i] then
+                local d = G.Dist(me, n.pos)
+                if not nearW or d < nearW then nearW = d end
+            end
+        end
         for i, n in ipairs((WayNet())) do
             if n.open and n.kind ~= "goal" and n.pos.cont == me.cont then
                 local d = G.Dist(me, n.pos)
-                if d <= OPEN_ENTRY then
+                if d <= OPEN_ENTRY or (n.wide and d <= OPEN_FAR and nearW and d <= nearW + 150) then
                     local rest = toGoal[i]
                     if rest and (not bestCost or d + rest < bestCost) then best, bestCost = n, d + rest end
                 end
@@ -1317,6 +1454,7 @@ local function ViaTarget(p)
             local name = best.label and LabelText(best.label, p.name or "the target")
                 or ("Way to %s"):format(p.name or "the target")
             if best.v.note then name = best.v.note .. "  |cff9d9d9d(" .. name .. ")|r" end
+            viaRest[RestKey(best.v.map, best.v.x, best.v.y)] = bestCost - G.Dist(me, best.pos)
             return best.pos, { map = best.v.map, x = best.v.x, y = best.v.y, via = true, name = name }
         end
     end
@@ -1334,6 +1472,7 @@ local function ViaTarget(p)
         local deepGoal = false
         for _, r in ipairs(routes) do if DeepKey(r.key) then deepGoal = true end end
         if entry and (deepGoal or cost < G.Dist(me, goalPos) * 3) then
+            viaRest[RestKey(entry.v.map, entry.v.x, entry.v.y)] = math.max(0, cost - G.Dist(me, entry.pos))
             return entry.pos, { map = entry.v.map, x = entry.v.x, y = entry.v.y, via = true,
                 name = ("Way to %s (the way in)"):format(p.name or "the target") }
         end
@@ -1394,6 +1533,7 @@ end
 GD.ViaTarget = ViaTarget
 
 function GD.TargetPosForTest(e) return TargetPos(e) end
+function GD.StepPartsForTest(e) return StepParts(e) end
 function GD.ResetVias() wipe(viaStep); wipe(viaActive) end
 
 -- /dr via        save where you stand as the next way point
@@ -1554,6 +1694,7 @@ end
 
 function GD.Legs() return legs end
 
+local ALT_CLOSE = 300 -- seconds: two ways this close are "about as quick"
 function GD:ComputeLegs(force)
     local e = current
     if not e then legs = nil return end
@@ -1590,6 +1731,95 @@ function GD:ComputeLegs(force)
     local npc = e.npcKey and ns.NPCS[e.npcKey]
     local name = place.name or (npc and npc.name) or (e.type == "enter" and e.dungeon.name) or "the objective"
     legs = T.Route(me, target, name)
+    -- two ways about as quick, each with a flight path of its own (the boat
+    -- to Southshore, or on foot by Refuge Pointe): you choose, once
+    local pickKey = e.uid
+    local avoid = ns.cdb.routeAvoid and ns.cdb.routeAvoid[pickKey]
+    if avoid then legs = T.Route(me, target, name, avoid) or legs end
+    GD.altOffer = nil
+    if not avoid and legs and not (ns.cdb.routeAsked and ns.cdb.routeAsked[pickKey]) then
+        local ports
+        for _, l in ipairs(legs) do
+            if (l.kind == "boat" or l.kind == "zeppelin") and l.from and l.from.portKey then
+                ports = ports or {}
+                ports[l.from.portKey] = true
+            end
+        end
+        local alt = ports and T.Route(me, target, name, { ports = ports })
+        if alt then
+            local function Sum(L) local t = 0 for _, l in ipairs(L) do t = t + (l.seconds or 0) end return t end
+            local function Learns(L)
+                local o, ids = {}, {}
+                for _, l in ipairs(L) do
+                    if l.to and l.to.learn and l.to.id and not ids[l.to.id] then ids[l.to.id] = true; o[#o + 1] = l.to end
+                end
+                return o, ids
+            end
+            local a, b = Sum(legs), Sum(alt)
+            local la, ia = Learns(legs)
+            local lb, ib = Learns(alt)
+            local differ = #la ~= #lb
+            for id in pairs(ia) do if not ib[id] then differ = true end end
+            if differ and math.abs(b - a) <= ALT_CLOSE then
+                GD.altOffer = { key = pickKey, target = name,
+                    main = { legs = legs, secs = a, learn = la }, alt = { legs = alt, secs = b, learn = lb },
+                    avoid = { ports = ports } }
+            end
+        end
+    end
+    -- to a point of a way: the rest of the way to the end counts too
+    if place and place.via and legs and legs[#legs] then
+        local rest = GD.RestFor(place.map, place.x, place.y)
+        local sp = T.SpeedNow and T.SpeedNow() or 7
+        if rest and sp > 0 then legs[#legs].seconds = (legs[#legs].seconds or 0) + rest / sp end
+    end
+    -- a flight path you are on your way to learn stays the next stop until
+    -- you have it - also when you get so close to it that the route no
+    -- longer thinks it worth a stop (Gyll, up above the docks)
+    -- (kept per character, so a /reload on the way does not lose it)
+    ns.cdb.learnStop = ns.cdb.learnStop or {}
+    local stops = ns.cdb.learnStop
+    for _, l in ipairs(legs or {}) do
+        local t = l.to
+        if t and t.isFlight and t.learn and t.id and not stops[t.id] then
+            stops[t.id] = { map = t.map, x = t.x, y = t.y, name = t.name, npc = t.npc, full = t.full,
+                id = t.id, isFlight = true, learn = true }
+        end
+    end
+    -- and one you are right by (300 yd) that you do not have: learn it first,
+    -- whatever the route thought of it
+    if T.FlightsLearned() and ns.db.learnFlights ~= false and T.TaxiSeen(me.cont) then
+        local nf, _, nid = T.UnknownFlightNear(me, 300)
+        local np = nf and G.Pos(nf)
+        if np and np.cont == me.cont and not stops[nid] then
+            stops[nid] = { map = np.map, x = np.x, y = np.y, name = nf.name, npc = T.FlightNpc(nid),
+                full = nf.full, id = nid, isFlight = true, learn = true }
+        end
+    end
+    -- the side trip back by air (you chose "learn the flight path there and
+    -- fly back"): now that it is time, that flight path first, however far
+    local st = ns.cdb.sideTrip
+    if st and st.mode == "fly" and st.flyFp and PL.side and e.dungeon == PL.sideDungeon
+        and not ns.cdb.known[st.flyFp.id] and not stops[st.flyFp.id] then
+        local f = st.flyFp
+        stops[f.id] = { map = f.map, x = f.x, y = f.y, name = f.name, npc = T.FlightNpc(f.id),
+            id = f.id, isFlight = true, learn = true, keep = true }
+    end
+    for id, fp in pairs(stops) do
+        local fpPos = G.Pos(fp)
+        if ns.cdb.known[id] or not T.HasFlight(id) or not fpPos or fpPos.cont ~= me.cont
+            or (G.Dist(me, fpPos) > 1500 and not fp.keep) then
+            stops[id] = nil
+        elseif legs and legs[1] then
+            local there = false
+            for _, l in ipairs(legs) do if l.to and l.to.id == id then there = true end end
+            if not there then
+                for _, k in ipairs({ "name", "npc", "full", "id", "isFlight", "learn" }) do fpPos[k] = fp[k] end
+                table.insert(legs, 1, { kind = "walk", from = me, to = fpPos, seconds = G.Dist(me, fpPos) / 7 })
+                legs[2].from = fpPos
+            end
+        end
+    end
     -- a flight master near the target that you do not have yet
     frame.tipText = nil
     local fp, dist = T.FlightsLearned() and T.UnknownFlightNear(target, 500)
@@ -1641,7 +1871,20 @@ function GD:Tick()
         GD.dirtyLegs = true
         GD:SetWaypoint(false)
     end
+    -- released (or alive again): the arrow to your corpse, or back
+    local ghost = GD.CorpsePos() and true or false
+    if ghost ~= (GD.atCorpse or false) then GD:SetWaypoint(false) end
+    if ghost then return end
     local e = PL.Current()
+    -- a step text that changes when you come close (the climb up the wall)
+    if e and e == current and (e.nearText or e.tipNear) then
+        local k = tostring((StepText(e))) .. tostring((StepTip(e)))
+        if k ~= GD.textKey then
+            GD.textKey = k
+            GD:Layout()
+            if e.arrowTip then GD:SetWaypoint(false) end
+        end
+    end
     if e ~= current then
         GD:Refresh()
         return
@@ -1659,7 +1902,8 @@ function GD:Tick()
     local legKey = l1 and (("%s:%.1f:%.1f:%s:%s"):format(tostring(l1.map), l1.x or 0, l1.y or 0,
         tostring(G.ZoneOf(me2 and me2.map)), tostring(GD.wasOnTaxi))) or nil
     if legs and before ~= #legs then GD:Layout(); GD:SetWaypoint(false)
-    elseif legKey ~= GD.legKey and not (current and current.spots) then GD:Layout(); GD:SetWaypoint(false) end
+    elseif legKey ~= GD.legKey and not (current and current.spots) then GD:Layout(); GD:SetWaypoint(false)
+    elseif GD.followVia then GD:SetWaypoint(false) end -- along a swim / a way up to a flight master
     GD.legKey = legKey
     -- spread-out objective: move the arrow on to the next spot; and keep the
     -- count under the arrow up to date ("Carved Stone Urn: 2/4")
@@ -1683,7 +1927,7 @@ local visited, spotKey = {}, nil
 
 local function SpotName(e)
     local t = (e.text or ""):match("^(.-)%s+%-%s") or e.text or "Objective"
-    t = t:gsub("^Pick up ", ""):gsub("^Kill ", ""):gsub("^Talk to ", ""):gsub("^%d+ x ", ""):gsub("^%d+ ", "")
+    t = t:gsub("^Go to:%s*", ""):gsub("^Pick up ", ""):gsub("^Kill ", ""):gsub("^Talk to ", ""):gsub("^%d+ x ", ""):gsub("^%d+ ", "")
     return t
 end
 
@@ -1763,7 +2007,33 @@ end
 ----------------------------------------------------------------------
 -- Waypoint: the next place to go (first leg), not the final target
 ----------------------------------------------------------------------
+-- dead and released: the arrow goes to your corpse first (as other
+-- addons do); back to the plan when you are alive again
+function GD.CorpsePos()
+    if not (UnitIsGhost and UnitIsGhost("player")) then return end
+    local map = G.Player()
+    if map and C_DeathInfo and C_DeathInfo.GetCorpseMapPosition then
+        local ok, v = pcall(C_DeathInfo.GetCorpseMapPosition, map)
+        if ok and v then
+            local x, y = v.x, v.y
+            if v.GetXY then x, y = v:GetXY() end
+            if x and y and (x > 0 or y > 0) then return { map = map, x = x * 100, y = y * 100 } end
+        end
+    end
+    local d = ns.cdb.deathPos
+    if d and d.map then return d end
+end
+
 function GD:SetWaypoint(announce)
+    local corpse = GD.CorpsePos()
+    if corpse then
+        GD.followVia = nil
+        GD.atCorpse = true
+        ns.Waypoint.Set(corpse.map, corpse.x, corpse.y, "Your corpse", announce, 10)
+        return
+    end
+    GD.atCorpse = nil
+    GD.followVia = nil
     -- inside a dungeon there is no map to point on: no arrow, no marks
     if PL.CurrentInstance() then
         spotKey = nil
@@ -1792,7 +2062,9 @@ function GD:SetWaypoint(announce)
     local p, pl
     for _, l in ipairs(legs or {}) do
         -- walk: where you walk to; fly / boat: the flight master or dock to go to
-        local dest = l.kind == "walk" and l.to or (l.kind ~= "hearth" and not l.onBoard and l.from) or nil
+        -- (a swim you do yourself: once at the water, on to where you land)
+        local dest = (l.kind == "walk" or l.kind == "swim") and l.to
+            or (l.kind ~= "hearth" and not l.onBoard and l.from) or nil
         if dest and dest.map and not dest.approx and dest.name ~= "your position" then p, pl = dest, l break end
     end
     local final = not p
@@ -1801,20 +2073,32 @@ function GD:SetWaypoint(announce)
         if current and current.trade then ns.Waypoint.Clear() end -- a thing to buy: no place to point at
         return
     end
-    -- a flight master you walk up to by a recorded way (up a mountain): along it
-    if p.isFlight and not final then
+    -- a flight master you walk up to by a recorded way (up a mountain), or a
+    -- swim along a coast: along its recorded points
+    if (p.isFlight or (pl and pl.kind == "swim")) and not final then
         local me, fpPos = G.PlayerPos(), G.Pos(p)
         local path = me and fpPos and G.Dist(me, fpPos) > 30 and NetPath(me, fpPos)
         for i, n in ipairs(path or {}) do
             if G.Dist(me, n.pos) > (n.open and 12 or VIA_REACH) then
                 local short = (p.name or "?"):match("^([^,]+)") or p.name
-                local nm = ("Way to %s (%d/%d)"):format(short, i, #path)
+                local k, tot = WayStep(p, i, #path)
+                local nm
+                if pl and pl.kind == "swim" then
+                    nm = ("Swim to %s (%d/%d)"):format(short, k, tot)
+                else
+                    -- (say it is the flight master, and which one)
+                    nm = ("%s %s%s (%d/%d)"):format(p.learn and "Learn flight path:" or "Flight master:", short,
+                        p.npc and (" - " .. p.npc) or "", k, tot)
+                end
                 if n.v.note then nm = n.v.note .. "  |cff9d9d9d(" .. nm .. ")|r" end
+                viaRest[RestKey(n.v.map, n.v.x, n.v.y)] = PathRest(path, i, G.Pos(p))
                 ns.Waypoint.Set(n.v.map, n.v.x, n.v.y, nm, announce)
+                GD.followVia = true -- (Tick moves the arrow on along the way)
                 return
             end
         end
     end
+    GD.followVia = nil
     local name = p.name or "Dungeon Ready"
     local radius
     if p.isFlight then
@@ -1822,6 +2106,9 @@ function GD:SetWaypoint(announce)
         local short = (p.name or "?"):match("^([^,]+)") or p.name
         name = (p.learn and "Learn flight path: " or "Flight master: ") .. short
             .. (p.npc and (" (" .. p.npc .. ")") or "")
+        -- (not sure you lack it: no flight map seen on this continent yet)
+        local fpp = G.Pos(p)
+        if p.learn and fpp and not T.TaxiSeen(fpp.cont) then name = "Flight master: " .. short .. " - open the map once" end
     elseif p.isPass then
         -- a pass or a cave mouth is an area, not a point: "there" from further away
         local into, out = pl and pl.into, pl and pl.out
@@ -1840,6 +2127,8 @@ function GD:SetWaypoint(announce)
     if final and current and current.type == "do" then
         spotKey = current.uid .. "::" .. (Progress(current) or "")
         name = ArrowLabel(current)
+        -- (and the short tip, when you are there)
+        if current.arrowTip and StepTip(current) then name = current.arrowTip end
     end
     ns.Waypoint.Set(p.map, p.x, p.y, name, announce, radius)
 end
@@ -1934,6 +2223,11 @@ local function SoftHide()
 end
 
 function GD.Active() return frame and frame:IsShown() and ns.cdb.guideShown end
+-- something for the arrow to point at: a step of the plan (or your corpse)
+function GD.HasTarget()
+    if GD.CorpsePos and GD.CorpsePos() then return true end
+    return PL.Current() ~= nil and #PL.Selected() + (ns.cdb.sideTrip and 1 or 0) > 0
+end
 
 -- targeting (or mousing over) a boss that is locked: a big warning, once
 local warned = {}
@@ -2060,6 +2354,16 @@ function GD:ApplySettings()
 end
 
 function GD:Init()
+    -- where you died (when the game does not say where your corpse is)
+    ns:On("PLAYER_DEAD", function()
+        local map, x, y = G.Player()
+        ns.cdb.deathPos = map and { map = map, x = x, y = y } or nil
+    end)
+    ns:On("PLAYER_UNGHOST", function() ns.cdb.deathPos = nil; if frame then GD:SetWaypoint(false) end end)
+    ns:On("PLAYER_ALIVE", function()
+        if not (UnitIsGhost and UnitIsGhost("player")) then ns.cdb.deathPos = nil end
+        if frame then GD:SetWaypoint(false) end
+    end)
     Build()
     frame:Hide()
     frame:HookScript("OnDragStop", function() GD:UpdateTargetButton() end)

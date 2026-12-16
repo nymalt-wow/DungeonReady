@@ -16,6 +16,28 @@ ns.CANCEL_AURAS = {
     ["Farsen's Far Sight"] = "Seen enough? The quest is done when the vision starts.",
 }
 
+-- fields for steps, by their text (a tip where the step needs patience)
+local CAGE_TIP = "Cage open already? Wait a few minutes until it closes, then open it again for the credit - kill some trolls while you wait."
+local BY_TEXT = {
+    ZF = {
+        ["Use First Witherbark Cage"]  = { tip = CAGE_TIP, tipNear = true, arrowTip = "Cage open? Wait until it closes, then open it" },
+        ["Use Second Witherbark Cage"] = { tip = CAGE_TIP, tipNear = true, arrowTip = "Cage open? Wait until it closes, then open it" },
+        ["Use Third Witherbark Cage"]  = { tip = CAGE_TIP, tipNear = true, arrowTip = "Cage open? Wait until it closes, then open it" },
+    },
+}
+
+local MALLET = 9000240 -- (not a real quest: our own number for the mallet)
+ns.MALLET_QUEST = MALLET
+-- optional parts you are asked about when you choose the dungeon
+ns.OPTION_ASK = {
+    ZF = { quest = MALLET, haveItem = { 9240 }, text = "Zul'Farrak: also get the Mallet of Zul'Farrak?\n\nIt summons Gahz'rilla, for the quest Gahz'rilla. Only one in the group needs it - and getting it takes a group (elites)." },
+}
+if ns.GUIDE_PLAN and ns.GUIDE_PLAN.ZF then ns.GUIDE_PLAN.ZF[MALLET] = "o" end
+-- (and the quest it is for says so)
+if ns.QUEST_NOTES then
+    ns.QUEST_NOTES[2770] = ns.QUEST_NOTES[2770] or { text = "Needs the Mallet of Zul'Farrak - used at the gong inside to summon Gahz'rilla. Only one in the group needs it." }
+end
+
 local FIX = {
     -- clearer texts (the source data only says the container): by the text
     texts = {
@@ -60,6 +82,22 @@ local FIX = {
         },
     },
     add = {
+        -- the Mallet of Zul'Farrak: no quest, an item you make - it summons
+        -- Gahz'rilla in Zul'Farrak (the quest Gahz'rilla). Optional, asked
+        -- when you choose Zul'Farrak. Done by what is in your bags.
+        ZF = {
+            titles = { [MALLET] = "Mallet of Zul'Farrak" },
+            steps = {
+                { map = 1425, x = 48.0, y = 67.0, quest = MALLET, type = "do", where = "Altar of Zul (top)",
+                  text = "Kill Qiaga the Keeper at the top of the Altar of Zul - loot the Sacred Mallet",
+                  haveItem = { 9241, 9240 },
+                  tip = "A level 50 elite with a healer at her side - bring a group." },
+                { map = 1425, x = 59.0, y = 77.0, quest = MALLET, type = "do", where = "Altar of Jintha'Alor",
+                  text = "Right-click the Sacred Mallet by the Altar of Jintha'Alor, on the top tier of Jintha'Alor",
+                  haveItem = { 9240 },
+                  tip = "Elites (level 45-51) all the way up. Alone: mount up and run past them, die near the top and resurrect up there." },
+            },
+        },
         THANES = {
             titles = { [98423] = "The Treaty of Understanding", [96392] = "Farsen's Watch" },
             steps = {
@@ -139,6 +177,13 @@ function ns.ApplyOverrides()
         local d = ns.dungeons[key]
         for _, st in ipairs(d and d.steps or {}) do
             if st.text and list[st.text] then st.text = list[st.text] end
+        end
+    end
+    for key, list in pairs(BY_TEXT) do
+        local d = ns.dungeons[key]
+        for _, st in ipairs(d and d.steps or {}) do
+            local f = st.text and list[st.text]
+            if f then for k, v in pairs(f) do st[k] = v end end
         end
     end
     for key, patch in pairs(FIX.steps) do

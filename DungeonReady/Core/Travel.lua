@@ -107,14 +107,27 @@ end
 ----------------------------------------------------------------------
 -- Flight masters
 ----------------------------------------------------------------------
+-- left-over flight masters in the game data that you can never learn
+-- ("zzOLDPowderfuse Port", at Ratchet): not real ones
+local function Unused(name) return type(name) == "string" and (name:find("^zz") or name:find("^ZZ")) end
+local purged = setmetatable({}, { __mode = "k" })
 local function FactionTable()
     local f = ns.PlayerFaction() or "?"
     ns.db.flights[f] = ns.db.flights[f] or {}
-    return ns.db.flights[f]
+    local t = ns.db.flights[f]
+    if not purged[t] then
+        purged[t] = true
+        for id, n in pairs(t) do if Unused(n.name) or Unused(n.full) then t[id] = nil end end
+    end
+    return t
 end
+
+-- a flight master of your faction we know of (not a left-over one)
+function T.HasFlight(id) return FactionTable()[id] ~= nil end
 
 local STATE_CURRENT = Enum and Enum.FlightPathState and Enum.FlightPathState.Current or 0
 local STATE_REACHABLE = Enum and Enum.FlightPathState and Enum.FlightPathState.Reachable or 1
+local STATE_UNREACHABLE = Enum and Enum.FlightPathState and Enum.FlightPathState.Unreachable or 2
 
 local hereNode -- the flight master whose flight map is open (node ID)
 
@@ -123,6 +136,7 @@ local function SaveNode(map, node)
     local x, y = node.position.x * 100, node.position.y * 100
     local c = G.World(map, x, y)
     if not c then return end
+    if Unused(node.name) then return end
     local name = (node.name or ""):gsub(",.*$", "") -- "Sentinel Hill, Westfall" -> "Sentinel Hill"
     FactionTable()[node.nodeID] = { name = name, full = node.name, map = map, x = x, y = y }
 end
@@ -180,6 +194,16 @@ function T.FlightNpc(id)
     return npcCache[id] or nil
 end
 
+-- "There is no direct path to that destination!": two flight paths you
+-- have that are not joined (yet) by ones you have - Stonetalon Peak and
+-- Ratchet for an Alliance character. Kept per character until it learns
+-- another flight path (that may join them).
+function T.NoPath(a, b)
+    local np = ns.cdb.flightNoPath
+    return np and a and b and np[a .. ">" .. b] or false
+end
+local lastTry -- the flight you just clicked: { from, to }
+
 local function OnTaxiMap()
     local map = GetTaxiMapID and GetTaxiMapID()
     if not (map and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes) then return end
@@ -188,7 +212,17 @@ local function OnTaxiMap()
     if ns.Secret(npc) then npc = nil end
     for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
         SaveNode(map, n)
-        if n.state == STATE_CURRENT then hereNode = n.nodeID end
+        if n.state == STATE_CURRENT then
+            hereNode = n.nodeID
+            -- (the flight map shows the flight paths of this continent only:
+            -- now we know yours here)
+            local f = FactionTable()[n.nodeID]
+            local p = f and G.Pos(f)
+            if p and p.cont then
+                ns.cdb.taxiSeen = ns.cdb.taxiSeen or {}
+                ns.cdb.taxiSeen[p.cont] = true
+            end
+        end
         if n.state == STATE_CURRENT and npc then
             ns.db.flightNpc = ns.db.flightNpc or {}
             ns.db.flightNpc[n.nodeID] = npc
@@ -198,9 +232,31 @@ local function OnTaxiMap()
             known[n.nodeID] = true
         end
     end
+    -- one you have that the map shows as out of reach from here (red): not
+    -- joined by flight paths you have - no flight there from here
+    local here
+    for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
+        if n.state == STATE_CURRENT then here = n.nodeID end
+    end
+    if here then
+        for _, n in ipairs(ns.Try(C_TaxiMap.GetAllTaxiNodes, map) or {}) do
+            local k = here .. ">" .. n.nodeID
+            if n.state == STATE_UNREACHABLE and known[n.nodeID] then
+                ns.cdb.flightNoPath = ns.cdb.flightNoPath or {}
+                if not ns.cdb.flightNoPath[k] then
+                    ns.cdb.flightNoPath[k] = true
+                    local st = ns.cdb.sideTrip
+                    if st and st.mode == "fly" then st.mode = "later" end
+                end
+            elseif n.state == STATE_REACHABLE and ns.cdb.flightNoPath then
+                ns.cdb.flightNoPath[k] = nil
+            end
+        end
+    end
     if ns.Guide then ns.Guide.dirtyLegs = true end -- plan the trip again with these flights
     if new > 0 then
         ns.Print("learned %d flight path(s) for this character.", new)
+        ns.cdb.flightNoPath = nil -- (a new one may join them)
     end
     ns.RequestUpdate(0.5)
 end
@@ -293,16 +349,51 @@ end
 T.KnownFlights = KnownFlights
 
 -- a flight master near a place that this character does not have yet
+-- a flight master you do not have in a zone (by where it stands, or by
+-- its full name: "Stonetalon Peak, Stonetalon Mountains"), the one
+-- closest to pos
+-- have we seen your flight paths on this continent? (only a flight map
+-- opened here tells - a character that came by boat and never talked to a
+-- flight master here may have them all already)
+function T.TaxiSeen(cont)
+    if ns.cdb.taxiSeen and ns.cdb.taxiSeen[cont] then return true end
+    -- (one you have here means the map was open here once)
+    for id, f in pairs(FactionTable()) do
+        if ns.cdb.known[id] then
+            local p = G.Pos(f)
+            if p and p.cont == cont then return true end
+        end
+    end
+    return false
+end
+
+function T.UnknownFlightIn(zone, pos)
+    local zname = G.ZoneName(zone)
+    local best, bestD, bestId
+    for id, f in pairs(FactionTable()) do
+        if not ns.cdb.known[id] then
+            local p = G.Pos(f)
+            local inZone = p and (f.map == zone or G.ZoneAt(p) == zone
+                or (zname and type(f.full) == "string" and f.full:find(zname, 1, true)))
+            if inZone then
+                local d = pos and p.cont == pos.cont and G.Dist(pos, p) or 1e6
+                if not bestD or d < bestD then best, bestD, bestId = f, d, id end
+            end
+        end
+    end
+    return best, bestD, bestId
+end
+
 function T.UnknownFlightNear(pos, maxYards)
-    local best, bestD
+    local best, bestD, bestId
     for id, f in pairs(FactionTable()) do
         if not ns.cdb.known[id] then
             local p = G.Pos(f)
             local d = G.Dist(pos, p)
-            if d < (maxYards or 600) and (not bestD or d < bestD) then best, bestD = f, d end
+            if d < (maxYards or 600) and (not bestD or d < bestD) then best, bestD, bestId = f, d, id end
         end
     end
-    return best, bestD
+    return best, bestD, bestId
 end
 
 ----------------------------------------------------------------------
@@ -335,8 +426,79 @@ end
 ----------------------------------------------------------------------
 -- Init
 ----------------------------------------------------------------------
+-- the flight you just tried (or the one the guide gave you) has no way
+-- there: remember it
+function T.NoPathNow()
+    if not (lastTry and GetTime() - lastTry.at < 5) then
+        -- (the click was not caught: the flight the guide told you to take)
+        lastTry = nil
+        local legs = ns.Guide and ns.Guide.Legs and ns.Guide.Legs()
+        for _, l in ipairs(legs or {}) do
+            if l.kind == "fly" and l.from and l.to and l.from.id and l.to.id then
+                lastTry = { from = l.from.id, to = l.to.id, at = GetTime() }
+                break
+            end
+        end
+        if not lastTry then return end
+    end
+    ns.cdb.flightNoPath = ns.cdb.flightNoPath or {}
+    ns.cdb.flightNoPath[lastTry.from .. ">" .. lastTry.to] = true
+    local f = FactionTable()
+    local a, b = f[lastTry.from], f[lastTry.to]
+    ns.Print("no flight from %s to %s for you yet - the guide plans without it.",
+        a and a.name or "here", b and b.name or "there")
+    lastTry = nil
+    -- a side trip that was to fly back that way: it waits until you are there
+    local st = ns.cdb.sideTrip
+    if st and st.mode == "fly" then
+        st.mode = "later"
+        ns.Print("the hand-in of your side trip waits until you are there again.")
+    end
+    if ns.Guide then ns.Guide.dirtyLegs = true end
+    ns.RequestUpdate(0)
+end
+
 function T:Init()
     ns:On("TAXIMAP_OPENED", function() C_Timer.After(0.2, OnTaxiMap); C_Timer.After(1.5, OnTaxiMap) end)
+    -- which flight you clicked, and the game saying there is no way there
+    if hooksecurefunc and TakeTaxiNode then
+        hooksecurefunc("TakeTaxiNode", function(slot)
+            local map = GetTaxiMapID and GetTaxiMapID()
+            lastTry = nil
+            if not hereNode then return end
+            for _, n in ipairs((map and C_TaxiMap and ns.Try(C_TaxiMap.GetAllTaxiNodes, map)) or {}) do
+                if n.slotIndex == slot then lastTry = { from = hereNode, to = n.nodeID, at = GetTime() } end
+            end
+            -- (no slot numbers on this client: by the name of the flight path)
+            if not lastTry and TaxiNodeName then
+                local name = ns.Try(TaxiNodeName, slot)
+                if type(name) == "string" and not ns.Secret(name) then
+                    for id, f in pairs(FactionTable()) do
+                        if f.full == name or f.name == name or name:find(f.name or "\0", 1, true) == 1 then
+                            lastTry = { from = hereNode, to = id, at = GetTime() }
+                        end
+                    end
+                end
+            end
+        end)
+    end
+    -- (the message can come as an error event, straight onto the red/yellow
+    -- text in the middle of the screen, or as a system line: all of them)
+    local lastNoPath = 0
+    local function NoPathMsg(msg)
+        if type(msg) ~= "string" or ns.Secret(msg) then return end
+        local low = msg:lower()
+        local hit = msg == ERR_TAXINOPATHS or msg == ERR_TAXINOSUCHPATH
+            or low:find("no direct path", 1, true) or low:find("no path", 1, true)
+        if not hit or GetTime() - lastNoPath < 2 then return end
+        lastNoPath = GetTime()
+        T.NoPathNow()
+    end
+    ns:On("UI_ERROR_MESSAGE", function(a, b) NoPathMsg(type(b) == "string" and b or a) end)
+    ns:On("CHAT_MSG_SYSTEM", function(msg) NoPathMsg(msg) end)
+    if hooksecurefunc and UIErrorsFrame then
+        hooksecurefunc(UIErrorsFrame, "AddMessage", function(_, msg) NoPathMsg(msg) end)
+    end
     -- "New flight path discovered!": also when the flight map does not open
     -- (or opens before the game counts the new one): the flight master by you
     ns:On("UI_INFO_MESSAGE", function(_, msg)
@@ -739,8 +901,9 @@ function T.PrepareEstimates(flights)
     for _, t in ipairs(ns.TRANSPORTS) do
         local a, b = pos[t.a], pos[t.b]
         if a and b and (not t.faction or t.faction == faction) then
-            table.insert(estPorts, { a, b, t.minutes * 60 })
-            if not t.oneway then table.insert(estPorts, { b, a, t.minutes * 60 }) end
+            local c = t.minutes * 60 + T.TransportWait(t)
+            table.insert(estPorts, { a, b, c })
+            if not t.oneway then table.insert(estPorts, { b, a, c }) end
         end
     end
 end
@@ -771,6 +934,14 @@ end
 --   { kind = "walk"|"fly"|"boat"|"zeppelin"|"tram"|"airship"|"hearth",
 --     to = place (map,x,y,name), from = place, seconds }
 ----------------------------------------------------------------------
+-- waiting for a boat or a zeppelin: on average half a round (you rarely
+-- come just as it docks); the tram runs all the time
+local BOAT_WAIT, TRAM_WAIT = 150, 30
+function T.TransportWait(t)
+    if t.wait then return t.wait end
+    return t.kind == "tram" and TRAM_WAIT or BOAT_WAIT
+end
+
 local function PortsAsNodes()
     local nodes, byKey = {}, {}
     for key, p in pairs(ns.PORTS) do
@@ -785,7 +956,9 @@ local function PortsAsNodes()
 end
 
 local CLOSE = 150 -- yards: this near the target, just walk there (over a zone line too)
-function T.Route(from, to, toName)
+-- avoid = { ports = { [portKey] = true } }: plan without those (the other
+-- of two ways about as quick)
+function T.Route(from, to, toName, avoid)
     if not (from and to) then return end
     local sp = Speed()
     -- right by it (on a wall or a bridge on the border of two zones): no pass
@@ -848,9 +1021,12 @@ function T.Route(from, to, toName)
             -- a flight master is stored on the continent's flight map, and the
             -- game does not always tell the zone of a spot there: its name
             -- does ("Thelsamar, Loch Modan")
-            if z and n.full and (not G.IsZone(z) or not (listed[z] or z == 1453 or z == 1455)) then
+            -- (also when the game gives no zone at all for the spot - Booty
+            -- Bay at the edge of the map: then by name only)
+            if n.full and (not z or not G.IsZone(z) or not (listed[z] or z == 1453 or z == 1455)) then
+                local cont = z or n.map
                 -- the place itself when it is a zone (Ironforge, Stormwind City), else its zone
-                z = G.ZoneByName(z, n.full:match("^([^,]+)")) or G.ZoneByName(z, n.full:match(",%s*(.+)$")) or z
+                z = G.ZoneByName(cont, n.full:match("^([^,]+)")) or G.ZoneByName(cont, n.full:match(",%s*(.+)$")) or z
             end
             n._zone = z
         end
@@ -900,11 +1076,13 @@ function T.Route(from, to, toName)
         table.insert(special[a], { b, cost, kind })
     end
     local faction = ns.PlayerFaction()
+    local skip = avoid and avoid.ports or {}
     for _, t in ipairs(ns.TRANSPORTS) do
         local a, b = portByKey[t.a], portByKey[t.b]
-        if a and b and (not t.faction or t.faction == faction) then
-            Add(a, b, t.minutes * 60, t.kind)
-            if not t.oneway then Add(b, a, t.minutes * 60, t.kind) end
+        if a and b and (not t.faction or t.faction == faction) and not skip[t.a] and not skip[t.b] then
+            local c = t.minutes * 60 + T.TransportWait(t)
+            Add(a, b, c, t.kind)
+            if not t.oneway then Add(b, a, c, t.kind) end
         end
     end
     if bindPos then Add(from, bindPos, HEARTH_CAST, "hearth") end
@@ -914,7 +1092,7 @@ function T.Route(from, to, toName)
         for _, b in ipairs(nodes) do
             if b ~= a and b.cont == a.cont then
                 out[#out + 1] = { b, WalkCost(a, b), "walk" }
-                if a.isFlight and b.isFlight and not b.learn then
+                if a.isFlight and b.isFlight and not b.learn and not T.NoPath(a.id, b.id) then
                     out[#out + 1] = { b, (T.FlightTime(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY) + FLY_OVERHEAD + (a.learn and LEARN_TALK or 0), "fly" }
                 end
             end
@@ -995,6 +1173,14 @@ function T.Route(from, to, toName)
         merged = out
     end
     merged = T.PickUpFlights(merged, Zones)
+    -- already in the water by where a swim starts (or past it): no walking
+    -- back to its start - the swim starts here
+    local w, sw = merged[1], merged[2]
+    if w and sw and w.kind == "walk" and sw.kind == "swim" and from.wx
+        and ((IsSwimming and IsSwimming()) or G.Dist(from, w.to) < 60) and G.Dist(from, w.to) < 400 then
+        table.remove(merged, 1)
+        sw.from = from
+    end
     for _, l in ipairs(merged) do
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
         elseif l.kind == "fly" then
@@ -1005,7 +1191,7 @@ function T.Route(from, to, toName)
             l.seconds = 180
             for _, t in ipairs(ns.TRANSPORTS) do
                 local ka, kb = l.from.portKey, l.to.portKey
-                if (t.a == ka and t.b == kb) or (t.a == kb and t.b == ka) then l.seconds = t.minutes * 60 end
+                if (t.a == ka and t.b == kb) or (t.a == kb and t.b == ka) then l.seconds = t.minutes * 60 + T.TransportWait(t) end
             end
         end
     end
@@ -1146,7 +1332,9 @@ local KIND_TEXT = {
 -- one line of text per leg
 function T.LegText(l)
     if l.kind == "walk" and l.to.isFlight and l.to.learn then
-        return ("Go to the flight master in |cffffd100%s|r%s and learn the flight path  |cff9d9d9d(%s %s)|r"):format(
+        local tp = G.Pos(l.to)
+        local what = (tp and not T.TaxiSeen(tp.cont)) and "and open the flight map (learn it if you lack it)" or "and learn the flight path"
+        return ("Go to the flight master in |cffffd100%s|r%s " .. what .. "  |cff9d9d9d(%s %s)|r"):format(
             l.to.name or "?", l.to.npc and (" (" .. l.to.npc .. ")") or "", G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.isFlight then
         return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
@@ -1183,7 +1371,7 @@ function T.LegText(l)
     elseif l.kind == "hearth" then
         return ("Use your Hearthstone (%s)"):format(l.to.name or "?")
     else
-        return ("%s: %s → |cffffd100%s|r"):format(KIND_TEXT[l.kind] or "Travel", l.from.name or "?", l.to.name or "?")
+        return ("%s: %s to |cffffd100%s|r"):format(KIND_TEXT[l.kind] or "Travel", l.from.name or "?", l.to.name or "?")
     end
 end
 
