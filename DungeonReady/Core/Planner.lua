@@ -161,7 +161,8 @@ local function Analyse(d)
         -- each waits only for the step before them, and the step after them
         -- waits for all of them)
         s.deps = {}
-        if s.inside and s.type == "do" then
+        -- (or out in the world, where any order goes: the nearest first)
+        if (s.inside or s.anyOrder) and s.type == "do" and not s.last then
             local gate = gateOfQuest[q]
             if gate then table.insert(s.deps, gate) end
             openDos[q] = openDos[q] or {}
@@ -172,7 +173,7 @@ local function Analyse(d)
         elseif lastOfQuest[q] then table.insert(s.deps, lastOfQuest[q]) end
         -- an extra (a quest chain) goes step by step, in the order written
         if d.extra and prevStep and prevStep ~= lastOfQuest[q] then table.insert(s.deps, prevStep) end
-        if not (s.inside and s.type == "do") then gateOfQuest[q] = s end
+        if not ((s.inside or s.anyOrder) and s.type == "do" and not s.last) then gateOfQuest[q] = s end
         if s.type == "accept" then
             for _, pre in ipairs(Q.Prereqs(q)) do
                 local turn = d._turnin and d._turnin[pre]
@@ -342,12 +343,105 @@ local function Dropped(q, d, depth)
 end
 P.Dropped = Dropped
 
+----------------------------------------------------------------------
+-- Dungeons with more than one way in (ns.WINGS): what the run is for,
+-- and the side you are on
+----------------------------------------------------------------------
+function P.Goal(d)
+    local w = d and ns.WINGS and ns.WINGS[d.key]
+    if not w then return end
+    local g = ns.cdb.runGoal and ns.cdb.runGoal[d.key]
+    return w.goals[g] and g or w.goalDefault, w
+end
+-- quests left out for this goal ("fastest to Princess": all that has a
+-- part on the orange side)
+local function GoalSkip(s)
+    local d = s.dungeon
+    local g, w = P.Goal(d)
+    local skip = g and w.goals[g].skip
+    if not skip then return false end
+    d._skipSet = d._skipSet or {}
+    local set = d._skipSet[g]
+    if not set then
+        set = {}
+        for _, o in ipairs(d.steps) do
+            if o.quest and (o.cave == skip or o.wing == skip) then set[o.quest] = true end
+        end
+        -- (and what comes after those: the Scepter after the Legends)
+        local more = true
+        while more do
+            more = false
+            for _, o in ipairs(d.steps) do
+                if o.quest and not set[o.quest] then
+                    for _, pre in ipairs(Q.Prereqs(o.quest)) do
+                        if set[pre] and not Q.IsCompleted(pre) then set[o.quest] = true; more = true break end
+                    end
+                end
+            end
+        end
+        d._skipSet[g] = set
+    end
+    return set[s.quest] or false
+end
+P.GoalSkip = GoalSkip
+
+-- the side inside, by the subzone (or what you said with the button)
+function P.CurrentWing(d)
+    local w = d and ns.WINGS and ns.WINGS[d.key]
+    if not w or P.CurrentInstance() ~= d then return end
+    local rw = ns.cdb.runWing and ns.cdb.runWing[d.key]
+    local sub = ((GetSubZoneText and GetSubZoneText()) or "") .. " " .. ((GetMinimapZoneText and GetMinimapZoneText()) or "")
+    sub = sub:lower()
+    local found
+    for k, side in pairs(w.subzones) do if sub:find(k, 1, true) then found = side break end end
+    -- (the button: holds until the subzone changes from where you pressed it)
+    if rw and rw.manual then
+        if found == rw.manualAt or not found then return rw.manual end
+        rw.manual, rw.manualAt = nil, nil
+    end
+    return found
+end
+
+-- the order of the sides inside: the one you came in by (or the goal's
+-- first) first; the other before or after the falls, as you chose
+function P.WingOrder(d)
+    local g, w = P.Goal(d)
+    if not w then return end
+    local rw = ns.cdb.runWing and ns.cdb.runWing[d.key] or {}
+    local first = rw.entered or w.goals[g].first
+    local second = first == "orange" and "purple" or "orange"
+    if rw.back == "later" then return { [first] = 1, falls = 2, [second] = 3 } end
+    return { [first] = 1, [second] = 2, falls = 3 }
+end
+
+-- a step on the other side, which you said waits for the next run
+function P.WingLater(n)
+    local rw = n.wing and ns.cdb.runWing and ns.cdb.runWing[n.dungeon.key]
+    if not (rw and rw.back == "later" and rw.entered) then return false end
+    local other = rw.entered == "orange" and "purple" or "orange"
+    return n.wing == other
+end
+
 local function Active(s, locked)
     if not ns.StepVisible(s) or Excluded(s) then return false end
+    if GoalSkip(s) then return false end
     if Dropped(s.quest, s.dungeon) then return false end
     if locked[s.quest] then return false end
     if Optional(s) and Q.State(s.quest, s.dungeon) == 0 and ns.cdb.manual[s.uid] == nil then return false end
     return true
+end
+
+-- why a step is (not) in the plan - for /dr why <quest>
+function P.WhyStep(s)
+    local d = s.dungeon
+    local locked = LockedQuests(d, UnitLevel("player") or 1)
+    local at
+    for i, n in ipairs(P.route or {}) do if n == s or n.uid == s.uid then at = i break end end
+    return {
+        visible = ns.StepVisible(s) and true or false, excluded = Excluded(s), dropped = Dropped(s.quest, d),
+        locked = locked[s.quest] and tostring(locked[s.quest]) or nil, optional = Optional(s) and true or false,
+        goalSkip = GoalSkip(s), done = Q.StepDone(s), state = Q.State(s.quest, d), route = at,
+    }
 end
 
 ----------------------------------------------------------------------
@@ -418,8 +512,19 @@ end
 local function Norm(s) return s and s:lower():gsub("^the ", ""):gsub("[%p%s]", "") end
 -- where a step comes inside a dungeon (low first): see the route above.
 -- Boss order per dungeon: ns.BOSS_ORDER (the last one is the end boss).
+local RankBase
 function P.InsideRank(n)
-    if n.afterBoss then return 100 end -- found after the end boss (a vault in the last room)
+    local base = RankBase(n)
+    return base + P.InsideRank0(n)
+end
+-- (a side inside: all of the first side, then the next)
+RankBase = function(n)
+    if not n.wing then return 0 end
+    local order = P.WingOrder(n.dungeon)
+    return order and (order[n.wing] or 0) * 20 or 0
+end
+function P.InsideRank0(n)
+    if n.afterBoss then return n.afterBoss == "last" and 110 or 100 end -- found after the end boss (a vault in the last room)
     if n.type == "accept" or n.type == "talk" then return 0 end
     if n.type == "turnin" then return 0 end -- ready only once its kill is done: right after it
     local text = n.text or ""
@@ -628,8 +733,89 @@ local function BuildRoute(dungeons, level)
                 end
                 if not waits then free[#free + 1] = f end
             end
+            -- (not the hand-in of a quest done in the caves of a dungeon with
+            -- more than one way in: that waits until after the run)
+            local caveQ = {}
+            if ns.WINGS and ns.WINGS[d.key] then
+                for _, st in ipairs(d.steps) do if st.cave and st.quest then caveQ[st.quest] = true end end
+            end
             for _, n in ipairs(near) do
-                for _, f in ipairs(free) do table.insert(n._extra, f) end
+                for _, f in ipairs(free) do
+                    if not caveQ[f.quest] then table.insert(n._extra, f) end
+                end
+            end
+        end
+    end
+    -- the caves outside a dungeon with more than one way in: done last,
+    -- right before you go in - after every other errand for it that does
+    -- not need them
+    for d in pairs(enters) do
+        if ns.WINGS and ns.WINGS[d.key] then
+            local caves, rest = {}, {}
+            for _, n in ipairs(nodes) do
+                if n.dungeon == d and n.type ~= "enter" and not n.inside and n.phase == BEFORE then
+                    if n.cave then caves[#caves + 1] = n else rest[#rest + 1] = n end
+                end
+            end
+            -- (a quest with a part in the caves - done or not - is not an
+            -- errand to finish first: its hand-in comes when it comes)
+            local caveQuest = {}
+            for _, st in ipairs(d.steps) do if st.cave and st.quest then caveQuest[st.quest] = true end end
+            for _, f in ipairs(rest) do
+                local waits = caveQuest[f.quest] or false
+                for _, c in ipairs(caves) do if waits or DependsOn(f, c) then waits = true break end end
+                if not waits then
+                    for _, c in ipairs(caves) do table.insert(c._extra, f) end
+                end
+            end
+            -- in by the stone door: what is there first
+            for _, c in ipairs(caves) do
+                if c.cave ~= "door" then
+                    for _, o in ipairs(caves) do
+                        if o.cave == "door" and not DependsOn(o, c) then table.insert(c._extra, o) end
+                    end
+                end
+            end
+            -- the path to the portal you go in by: last, so you end by it
+            local order = P.WingOrder(d)
+            local entry = order and (order.orange == 1 and "orange" or "purple")
+            for _, c in ipairs(caves) do
+                if c.cave == entry then
+                    for _, o in ipairs(caves) do
+                        if o.cave ~= entry and not DependsOn(o, c) then table.insert(c._extra, o) end
+                    end
+                end
+            end
+        end
+    end
+    -- hand-ins after a dungeon, in the order the data gives (ns.AFTER_ORDER)
+    -- (also when the run is over: no entrance left in the plan)
+    local withSteps = {}
+    for _, n in ipairs(nodes) do if n.dungeon then withSteps[n.dungeon] = true end end
+    for d in pairs(withSteps) do
+        local order = ns.AFTER_ORDER and ns.AFTER_ORDER[d.key]
+        if order then
+            local byQuest = {}
+            for _, n in ipairs(nodes) do
+                if n.dungeon == d and not n.inside and n.quest and (n.phase == AFTER or n.type == "turnin") then
+                    byQuest[n.quest] = byQuest[n.quest] or {}
+                    table.insert(byQuest[n.quest], n)
+                end
+            end
+            -- (an entry may be a group: those in any order, after the ones before)
+            local earlier = {}
+            for _, entry in ipairs(order) do
+                local group = type(entry) == "table" and entry or { entry }
+                local now = {}
+                for _, q in ipairs(group) do
+                    for _, n in ipairs(byQuest[q] or {}) do
+                        for _, e in ipairs(earlier) do
+                            if not DependsOn(e, n) then table.insert(n._extra, e) end
+                        end
+                        now[#now + 1] = n
+                    end
+                end
+                for _, n in ipairs(now) do earlier[#earlier + 1] = n end
             end
         end
     end
@@ -663,6 +849,8 @@ local function BuildRoute(dungeons, level)
     local function Push(n) scheduled[n] = true; route[#route + 1] = n end
 
     local cur, inDungeon = here, P.CurrentInstance()
+    -- (the run you are in: the other side waits, if you said "next run")
+    local firstRun = inDungeon and true or false
     if inDungeon and enters[inDungeon] then Push(enters[inDungeon]) end
     local total = #nodes
     local count = inDungeon and enters[inDungeon] and 1 or 0
@@ -675,7 +863,7 @@ local function BuildRoute(dungeons, level)
             while true do
                 local best, bestRank
                 for _, n in ipairs(nodes) do
-                    if not scheduled[n] and n.inside and n.dungeon == inDungeon and Ready(n) then
+                    if not scheduled[n] and n.inside and n.dungeon == inDungeon and Ready(n) and not (firstRun and P.WingLater(n)) then
                         local r = P.InsideRank(n) + (n.index or 0) * 0.0001
                         if not bestRank or r < bestRank then best, bestRank = n, r end
                     end
@@ -710,6 +898,7 @@ local function BuildRoute(dungeons, level)
                     if not scheduled[n] and n.inside and Ready(n) and n.dungeon ~= inDungeon then
                         local d = n.dungeon
                         local en = enters[d]
+                        firstRun = false
                         again = { type = "enter", dungeon = d, uid = d.key .. ":enter2", deps = {}, run = 2,
                             place = en and en.place }
                         route[#route + 1] = again
@@ -733,6 +922,7 @@ local function BuildRoute(dungeons, level)
     table.sort(warnings, function(a, b) return (a.level or 999) < (b.level or 999) end)
     route = P.Improve(route, here, canon, inSet, flights)
     route = P.HereFirst(route, here, canon, inSet)
+    route = P.CaveFirst(route, here)
     return route, warnings, doneBefore
 end
 
@@ -747,8 +937,57 @@ end
 -- first, even when the shortest trip would come back here later: nobody
 -- walks past an NPC they could hand in to now.
 local HERE = 80 -- yards on foot
+-- in the caves of a dungeon with more than one way in (by its entrance):
+-- what is left in the caves, then the run - no trip away in between
+local CAVE_NEAR = 600 -- yards from the entrance
+function P.CaveFirst(route, here)
+    if not here or P.CurrentInstance() then return route end
+    for _, n in ipairs(route) do
+        local d = n.type == "enter" and n.dungeon
+        if d and ns.WINGS and ns.WINGS[d.key] then
+            local ep = n._pos or (n.place and G.Pos(n.place)) or (d.entrance and G.Pos(d.entrance))
+            if not (ep and ep.cont == here.cont and G.Dist(here, ep) <= CAVE_NEAR) then return route end
+            local caves, run, rest, inRun, moved = {}, {}, {}, false, {}
+            -- (only what can be done now: what it needs is done, or moved too)
+            local function CanMove(m)
+                for _, dep in ipairs(m.deps or {}) do
+                    if not (P.EntryDone(dep) or moved[dep] or moved[dep.uid or ""]) then return false end
+                end
+                for _, dep in ipairs(m._extra or {}) do
+                    if not (P.EntryDone(dep) or moved[dep]) and not dep.cave then return false end
+                end
+                return true
+            end
+            for _, m in ipairs(route) do
+                if m == n then inRun = true; run[#run + 1] = m
+                elseif inRun and m.inside and m.dungeon == d then run[#run + 1] = m
+                else
+                    inRun = false
+                    if m.cave and m.dungeon == d and CanMove(m) then
+                        caves[#caves + 1] = m; moved[m] = true; moved[m.uid or ""] = true
+                    else rest[#rest + 1] = m end
+                end
+            end
+            -- (the run needs everything before it: a cave step left behind
+            -- means the run cannot move up either)
+            for _, m in ipairs(rest) do
+                if m.cave and m.dungeon == d then return route end
+            end
+            local out = {}
+            for _, m in ipairs(caves) do out[#out + 1] = m end
+            for _, m in ipairs(run) do out[#out + 1] = m end
+            for _, m in ipairs(rest) do out[#out + 1] = m end
+            return out
+        end
+    end
+    return route
+end
+
 function P.HereFirst(route, here, canon, inSet)
     if not here then return route end
+    -- (inside a dungeon "here" is its entrance: what is outside by it is
+    -- not right where you stand - the run comes first)
+    if P.CurrentInstance() then return route end
     local before, front, dist = {}, {}, {}
     local Walk = ns.Guide and ns.Guide.WalkDist
     for _, n in ipairs(route) do
@@ -764,6 +1003,12 @@ function P.HereFirst(route, here, canon, inSet)
             for _, dep in ipairs(n.deps or {}) do
                 local c = canon[dep] or dep
                 if inSet[c] and not P.EntryDone(c) and not before[c] then free = false break end
+            end
+            -- (the caves of a dungeon with more than one way in: in their order)
+            if free and n.cave then
+                for _, c in ipairs(n._extra or {}) do
+                    if inSet[c] and not P.EntryDone(c) and not before[c] then free = false break end
+                end
             end
         end
         if free then front[#front + 1] = n; before[n] = true end
@@ -922,6 +1167,8 @@ end
 
 function P:Replan()
     local level = UnitLevel("player") or 1
+    -- (quests left out by a goal: worked out afresh, quests get done)
+    for key in pairs(ns.WINGS or {}) do if ns.dungeons[key] then ns.dungeons[key]._skipSet = nil end end
     -- a dungeon with every quest done is no longer chosen: it is in "Done"
     for key in pairs(ns.cdb.selected) do
         local d = ns.dungeons[key]
@@ -1205,9 +1452,12 @@ function P.SideOffer(me)
         P.sideIndex = {}
         for _, key in ipairs(ns.dungeonOrder) do
             local d = ns.dungeons[key]
-            if d and not d.extra then P.Assess(d) end -- (gives the steps their places)
             for _, s in ipairs(d and not d.extra and d.steps or {}) do
-                local p = s.type == "accept" and not s.inside and s.place and G.Pos(s.place)
+                -- (where the step is, from its own place or its NPC: no full
+                -- look at the dungeon - that took 300 ms at login)
+                local n = s.npcKey and ns.NPCS[s.npcKey]
+                local at = s.place or (s.map and s) or (n and n.map and n)
+                local p = s.type == "accept" and not s.inside and not s.indoor and at and G.Pos(at)
                 if p then P.sideIndex[#P.sideIndex + 1] = { d = d, pos = p } end
             end
         end

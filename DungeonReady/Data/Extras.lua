@@ -84,3 +84,156 @@ for q, t in pairs(ns.DUNGEON_LIST[#ns.DUNGEON_LIST].titles) do
     if ns.QUEST_NAMES then ns.QUEST_NAMES[q] = ns.QUEST_NAMES[q] or t end
     if ns.QUEST_LEVELS then ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 14, 14 } end
 end
+
+----------------------------------------------------------------------
+-- Onyxia's Lair attunement, Alliance (UNDER DEVELOPMENT): the chain from
+-- Wowhead's guide (Dec 2026), texts in our own words. Places of steps
+-- inside Blackrock Depths / Upper Blackrock Spire are put at the way into
+-- Blackrock Mountain from Burning Steppes. Adjusted as we play it.
+----------------------------------------------------------------------
+do
+local BRM = { map = 1428, x = 29.5, y = 37.6 } -- into Blackrock Mountain
+local HELENDIS = { map = 1428, x = 85.6, y = 69.0 }
+local MAXWELL = { map = 1428, x = 84.6, y = 68.8 }
+local SOLOMON = { map = 1433, x = 24.8, y = 44.2 }
+local BOLVAR = { map = 1453, x = 80.0, y = 38.6 }
+local GATES = { map = 1453, x = 71.2, y = 89.0 }
+local HALEH = { map = 1452, x = 54.6, y = 51.2 }
+local function S(q, t, at, where, text, extra)
+    local s = { faction = A, quest = q, type = t, map = at.map, x = at.x, y = at.y, where = where, text = text }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+table.insert(ns.DUNGEON_LIST, {
+    key = "ONYATTUNE",
+    name = "Onyxia attunement (in development)",
+    extra = true,
+    levels = "48+",
+    minLevel = 48,
+    maxLevel = 60,
+    icon = "Interface\\Icons\\INV_Jewelry_Talisman_11",
+    reward = "The Drakefire Amulet - the key to Onyxia's Lair. A long chain through Blackrock Depths and Upper Blackrock Spire (group needed). Under development: tell us what is off.",
+    duration = "many sessions - two dungeons on the way",
+    titles = {
+        [4182] = "Dragonkin Menace", [4183] = "The True Masters", [4184] = "The True Masters", [4185] = "The True Masters",
+        [4186] = "The True Masters", [4223] = "The True Masters", [4224] = "The True Masters",
+        [4241] = "Marshal Windsor", [4242] = "Abandoned Hope", [4264] = "A Crumpled Up Note", [4282] = "A Shred of Hope",
+        [4322] = "Jail Break!", [6402] = "Stormwind Rendezvous", [6403] = "The Great Masquerade",
+        [6501] = "The Dragon's Eye", [6502] = "Drakefire Amulet",
+    },
+    steps = {
+        -- Burning Steppes: the dragonkin
+        S(4182, "accept", HELENDIS, "Helendis Riverhorn", "Helendis Riverhorn at Morgan's Vigil"),
+        S(4182, "do", { map = 1428, x = 80.0, y = 45.0 }, "Eastern Burning Steppes",
+          "Kill black dragonkin in eastern Burning Steppes: 15 Broodlings, 10 Dragonspawn, 4 Wyrmkin and 1 Black Drake"),
+        S(4182, "turnin", HELENDIS, "Helendis Riverhorn", "Back to Helendis Riverhorn"),
+        -- The True Masters: letters back and forth
+        S(4183, "accept", HELENDIS, "Helendis Riverhorn", "Helendis gives you a letter"),
+        S(4183, "turnin", SOLOMON, "Magistrate Solomon", "Magistrate Solomon in Lakeshire"),
+        S(4184, "accept", SOLOMON, "Magistrate Solomon", "Solomon's plea for help"),
+        S(4184, "turnin", BOLVAR, "Highlord Bolvar Fordragon", "Highlord Bolvar Fordragon in Stormwind Keep"),
+        S(4185, "accept", BOLVAR, "Highlord Bolvar Fordragon", "From Bolvar"),
+        S(4185, "do", BOLVAR, "Lady Katrana Prestor", "Speak with Lady Katrana Prestor, beside Bolvar"),
+        S(4185, "turnin", BOLVAR, "Highlord Bolvar Fordragon", "Then back to Bolvar"),
+        S(4186, "accept", BOLVAR, "Highlord Bolvar Fordragon", "Bolvar's decree"),
+        S(4186, "turnin", SOLOMON, "Magistrate Solomon", "Bring the decree to Solomon in Lakeshire"),
+        S(4223, "accept", SOLOMON, "Magistrate Solomon", "From Solomon"),
+        S(4223, "turnin", MAXWELL, "Marshal Maxwell", "Marshal Maxwell at Morgan's Vigil"),
+        S(4224, "accept", MAXWELL, "Marshal Maxwell", "From Maxwell"),
+        S(4224, "do", { map = 1428, x = 65.0, y = 23.6 }, "Ragged John",
+          "Speak with Ragged John in the cave north of the Ruins of Thaurissan"),
+        S(4224, "turnin", MAXWELL, "Marshal Maxwell", "Back to Maxwell"),
+        -- Blackrock Depths: Marshal Windsor
+        S(4241, "accept", MAXWELL, "Marshal Maxwell", "From Maxwell"),
+        S(4241, "turnin", BRM, "Marshal Windsor", "Inside Blackrock Depths: Windsor's cell in the Detention Block, to the right soon after you come in"),
+        S(4242, "accept", BRM, "Marshal Windsor", "From Windsor in his cell"),
+        S(4242, "turnin", MAXWELL, "Marshal Maxwell", "Tell Maxwell at Morgan's Vigil"),
+        S(4264, "accept", BRM, "A Crumpled Up Note", "A Crumpled Up Note drops in Blackrock Depths (or from Quarry Slaves outside) after Abandoned Hope"),
+        S(4264, "turnin", BRM, "Marshal Windsor", "Bring it to Windsor in his cell (a group)"),
+        S(4282, "accept", BRM, "Marshal Windsor", "From Windsor"),
+        S(4282, "do", BRM, "Blackrock Depths",
+          "Inside Blackrock Depths: kill General Angerforge and Golem Lord Argelmach for Windsor's lost information"),
+        S(4282, "turnin", BRM, "Marshal Windsor", "Back to Windsor"),
+        S(4322, "accept", BRM, "Marshal Windsor", "Jail Break! - from Windsor"),
+        S(4322, "do", BRM, "Blackrock Depths", "Get Windsor out alive - keep the mobs off him"),
+        S(4322, "turnin", MAXWELL, "Marshal Maxwell", "Back to Maxwell at Morgan's Vigil"),
+        -- Stormwind: the masquerade
+        S(6402, "accept", MAXWELL, "Marshal Maxwell", "From Maxwell"),
+        S(6402, "turnin", GATES, "Reginald Windsor", "At the gates of Stormwind: speak with Squire Rowe, he calls Reginald Windsor"),
+        S(6403, "accept", GATES, "Reginald Windsor", "From Reginald Windsor at the gates"),
+        S(6403, "do", BOLVAR, "Stormwind Keep", "Walk with Windsor to Stormwind Keep and fight the dragonkin when Lady Prestor shows who she is"),
+        S(6403, "turnin", BOLVAR, "Highlord Bolvar Fordragon", "Bolvar in Stormwind Keep"),
+        -- Winterspring and Upper Blackrock Spire
+        S(6501, "accept", BOLVAR, "Highlord Bolvar Fordragon", "From Bolvar"),
+        S(6501, "turnin", HALEH, "Haleh", "Haleh in Winterspring - through Mazthoril: the rune in the cave takes you up to her",
+          { tip = "Or jump down to her from the cliff near 53.7, 52.1, on a mount." }),
+        S(6502, "accept", HALEH, "Haleh", "From Haleh"),
+        S(6502, "do", BRM, "Upper Blackrock Spire", "Inside Upper Blackrock Spire: kill General Drakkisath, the last boss, and loot him"),
+        S(6502, "turnin", HALEH, "Haleh", "Back to Haleh: the Drakefire Amulet"),
+    },
+})
+for q, t in pairs(ns.DUNGEON_LIST[#ns.DUNGEON_LIST].titles) do
+    if ns.QUEST_NAMES then ns.QUEST_NAMES[q] = ns.QUEST_NAMES[q] or t end
+end
+-- (the first one from level 48, as the game shows it; the rest from the game/Questie)
+if ns.QUEST_LEVELS then ns.QUEST_LEVELS[4182] = ns.QUEST_LEVELS[4182] or { 54, 48 } end
+end
+
+----------------------------------------------------------------------
+-- Timbermaw Hold: safe through the tunnel (Felwood - Moonglade and
+-- Winterspring). At Unfriendly the furbolgs in the tunnel leave you be.
+-- Quests from Wowhead (Forever), texts in our own words. In development.
+----------------------------------------------------------------------
+do
+local GRAZLE = { map = 1448, x = 51.0, y = 85.0 }
+local NAFIEN = { map = 1448, x = 64.8, y = 8.2 }
+local SALFA = { map = 1452, x = 27.8, y = 34.6 }
+local FEATHERS = "Got 5 Deadwood Headdress Feathers? They drop from Deadwood furbolgs - hand them in here for +50 (as often as you like)."
+local function S(q, t, at, where, text, extra)
+    local s = { quest = q, type = t, map = at.map, x = at.x, y = at.y, where = where, text = text }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+table.insert(ns.DUNGEON_LIST, {
+    key = "TIMBERMAW",
+    name = "Timbermaw Hold: safe passage (in development)",
+    extra = true,
+    levels = "45+",
+    minLevel = 45,
+    maxLevel = 60,
+    icon = "Interface\\Icons\\INV_Misc_Head_Centaur_01",
+    reward = "Unfriendly with Timbermaw Hold: their furbolgs leave you be in the tunnel to Moonglade and Winterspring. Quests for Grazle and Nafien in Felwood, Deadwood furbolgs on top (5 reputation each).",
+    duration = "about an hour - depends on where you start",
+    titles = {
+        [8460] = "Timbermaw Ally", [8462] = "Speak to Nafien", [8461] = "Deadwood of the North", [8465] = "Speak to Salfa",
+    },
+    steps = {
+        S(8460, "accept", GRAZLE, "Grazle", "Grazle, just south of the Emerald Sanctuary", { npcKey = "n11554" }),
+        S(8460, "do", { map = 1448, x = 48.5, y = 88.5 }, "Deadwood camp",
+          "Kill 6 Deadwood Warriors, 6 Pathfinders and 6 Gardeners - just southwest of Grazle",
+          { targets = { "n7153", "n7155", "n7154" }, tip = "Keep the Deadwood Headdress Feathers they drop." }),
+        S(8460, "turnin", GRAZLE, "Grazle", "Back to Grazle", { npcKey = "n11554", tip = FEATHERS }),
+        S(8462, "accept", GRAZLE, "Grazle", "Grazle sends you north to Nafien", { npcKey = "n11554" }),
+        S(8462, "turnin", NAFIEN, "Nafien", "Nafien, outside the way into Timbermaw Hold in the north of Felwood", { npcKey = "n15395" }),
+        S(8461, "accept", NAFIEN, "Nafien", "From Nafien", { npcKey = "n15395" }),
+        S(8461, "do", { map = 1448, x = 61.5, y = 10.5 }, "Felpaw Village",
+          "Kill 6 Deadwood Den Watchers, 6 Avengers and 6 Shamans in Felpaw Village, just west of Nafien",
+          { targets = { "n7156", "n7157", "n7158" }, tip = "Level 55 quest: they hit harder than the ones in the south - a group helps." }),
+        S(8461, "turnin", NAFIEN, "Nafien", "Back to Nafien", { npcKey = "n15395", tip = FEATHERS }),
+        S(8465, "accept", NAFIEN, "Nafien", "Speak to Salfa - through the tunnel to Winterspring (optional, +25)", { npcKey = "n15395" }),
+        S(8465, "do", { map = 1448, x = 61.5, y = 10.5 }, "Felpaw Village",
+          "Before the tunnel - Unfriendly with Timbermaw Hold: kill more Deadwood furbolgs (5 reputation each) until you are",
+          { needRep = { id = 576, standing = 3 }, tip = "At Unfriendly the furbolgs in the tunnel do not attack you." }),
+        S(8465, "turnin", SALFA, "Salfa", "Salfa, outside the tunnel on the Winterspring side", { npcKey = "n11556" }),
+    },
+})
+if ns.QUEST_LEVELS then
+    for _, q in ipairs({ 8460 }) do ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 48, 45 } end
+    for _, q in ipairs({ 8462, 8461, 8465 }) do ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 55, 45 } end
+end
+if ns.QUEST_PREREQS then
+    ns.QUEST_PREREQS[8462] = ns.QUEST_PREREQS[8462] or { 8460 }
+    ns.QUEST_PREREQS[8461] = ns.QUEST_PREREQS[8461] or { 8462 }
+    ns.QUEST_PREREQS[8465] = ns.QUEST_PREREQS[8465] or { 8462 }
+end
+end

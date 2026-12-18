@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.133"
+ns.VERSION = "0.11.155"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -47,7 +47,7 @@ function ns.IsDev()
     local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
     return f and f("DungeonReadyDev") and true or false
 end
-local DEV_CMDS = { ["debug mark"] = true, nofly = true, taxi = true, autoq = true, here = true, rec = true,
+local DEV_CMDS = { why = true, ["debug mark"] = true, nofly = true, taxi = true, autoq = true, here = true, rec = true,
     route = true, pin = true, pass = true, via = true }
 
 -- call fn safely: errors logged (see above), slow calls noted
@@ -403,6 +403,44 @@ SlashCmdList.DUNGEONREADY = function(msg)
         if ns.Guide then ns.Guide:Toggle() end
     elseif msg == "next" then
         if ns.Guide then ns.Guide:MarkCurrent(true) end
+    elseif msg:match("^why %d+") then
+        -- why a quest is (not) in the plan
+        local q = tonumber(msg:match("^why (%d+)"))
+        local pre = ns.Quests.Prereqs(q)
+        ns.Print("quest %d %s - needs first: %s%s", q, ns.QuestTitle(q) or "?",
+            #pre > 0 and table.concat(pre, ", ") or "nothing", ns.QUEST_PREREQS[q] and "" or " (from Questie)")
+        local qz = ns.Questie and ns.Questie.Prereqs(q) or {}
+        ns.Print("  Questie says it needs first: %s", #qz > 0 and table.concat(qz, ", ") or "nothing")
+        for _, d in pairs(ns.dungeons) do
+            for _, st in ipairs(d.steps) do
+                if st.quest == q then
+                    local w = ns.Planner.WhyStep(st)
+                    ns.Print("  %s %s: visible=%s done=%s state=%s locked=%s dropped=%s optional=%s skip=%s route=%s",
+                        d.key, st.type, tostring(w.visible), tostring(w.done), tostring(w.state), tostring(w.locked),
+                        tostring(w.dropped), tostring(w.optional), tostring(w.goalSkip), tostring(w.route))
+                end
+            end
+        end
+    elseif msg:match("^goal") then
+        -- what the run is for, in a dungeon with more than one way in
+        local arg = msg:match("^goal%s+(%S+)")
+        local any = false
+        for key, w in pairs(ns.WINGS or {}) do
+            local d = ns.dungeons[key]
+            if d and ns.cdb.selected[key] then
+                any = true
+                if arg and w.goals[arg] then
+                    ns.ItemPopup.ChooseGoal(d, arg)
+                    ns.Print("%s: %s.", d.name, w.goals[arg].name)
+                else
+                    local list = {}
+                    for k, g in pairs(w.goals) do list[#list + 1] = ("|cffe8b04a/dr goal %s|r = %s"):format(k, g.name) end
+                    table.sort(list)
+                    ns.Print("%s now: %s. %s", d.name, w.goals[ns.Planner.Goal(d)].name, table.concat(list, ", "))
+                end
+            end
+        end
+        if not any then ns.Print("no dungeon in your plan has a choice of ways in.") end
     elseif msg == "replan" then
         if ns.Planner then ns.Planner:Replan() end
     elseif msg == "flights" then

@@ -344,6 +344,13 @@ local SKIP_WORDS = { use = true, the = true, check = true, talk = true, kill = t
 function Q.ObjectiveFor(s)
     local objs = s and s.quest and Q.Objectives(s.quest)
     if not objs or #objs == 0 then return end
+    -- (named in the data: the words of the objective it is for)
+    if s.objective then
+        local want = s.objective:lower()
+        for _, o in ipairs(objs) do
+            if o.text and o.text:lower():find(want, 1, true) then return o.text, o.done end
+        end
+    end
     local t = (s.text or ""):match("^(.-)%s+%-%s") or s.text or ""
     t = t:gsub("^Pick up ", ""):gsub("^Kill ", ""):gsub("^Talk to ", ""):gsub("^Use ", "")
         :gsub("^%d+ x ", ""):gsub("^%d+ ", "")
@@ -373,6 +380,16 @@ function Q.ObjectiveFor(s)
     if #objs == 1 then return objs[1].text, objs[1].done end
 end
 
+-- your standing with a faction (1 Hated ... 4 Neutral ... 8 Exalted), and
+-- how far to the next one
+function Q.RepStanding(id)
+    if not GetFactionInfoByID then return 0 end
+    local _, _, standing, barMin, barMax, value = GetFactionInfoByID(id)
+    return standing or 0, barMax and value and (barMax - value) or nil
+end
+local STANDING = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+Q.STANDING = STANDING
+
 -- one of these items in your bags (or bank)
 function Q.HasItem(list)
     for _, id in ipairs(list or {}) do
@@ -385,6 +402,14 @@ end
 function Q.StepDone(s)
     local m = ns.cdb.manual[s.uid]
     if m ~= nil then return m end
+    -- (a standing with a faction: Unfriendly with Timbermaw Hold)
+    if s.needRep then return Q.RepStanding(s.needRep.id) >= s.needRep.standing end
+    -- (the quest is complete: all there is to do for it is done - not a
+    -- step that is only over with the hand-in)
+    -- (handed in: done - also a step done by an item that is gone with it)
+    local st0 = Q.State(s.quest, s.dungeon)
+    if st0 == 3 then return true end
+    if s.type == "do" and not s.untilTurnin and st0 == 2 then return true end
     -- (a step done by having an item: the Sacred Mallet, the Mallet)
     if s.haveItem then return ns.cdb.skipQuest[s.quest] or Q.HasItem(s.haveItem) end
     if ns.cdb.skipQuest[s.quest] then return true end
@@ -396,6 +421,21 @@ function Q.StepDone(s)
     local st = Q.State(s.quest, s.dungeon)
     if st == 3 then return true end
     if s.type == "accept" then return st >= 1 end
+    -- (a step that is only over with the hand-in: kill Celebras the Cursed)
+    if s.untilTurnin then return false end
+
+    -- (gather enough of an item - done also when it is used up again on
+    -- what it was for: those objectives done)
+    if s.itemNeed and s.type == "do" then
+        if st == 2 then return true end
+        local n = GetItemCount and ns.Try(GetItemCount, s.itemNeed.id, true) or 0
+        if n >= s.itemNeed.n then return true end
+        for _, w in ipairs(s.itemNeed.orObjectives or {}) do
+            local _, done = Q.ObjectiveFor({ quest = s.quest, dungeon = s.dungeon, type = "do", text = w })
+            if done then return true end
+        end
+        return false
+    end
     if s.type == "do" then
         if st == 2 then return true end
         -- this objective is done, even if others of the quest are not

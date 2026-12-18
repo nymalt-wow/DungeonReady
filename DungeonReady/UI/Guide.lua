@@ -33,13 +33,20 @@ local function StepText(e)
 end
 local function StepTip(e)
     local t = e.tipNear
-    if not e.tip then return nil end
+    -- (a tip only for some classes: stealth)
+    local tip = e.tip
+    if e.classTip then
+        local _, cls = UnitClass("player")
+        local ct = e.classTip[cls or ""]
+        if ct then tip = tip and (tip .. "\n" .. ct) or ct end
+    end
+    if not tip then return nil end
     if t == true then t = { e.map, e.x, e.y, 100 } end -- (by the step itself)
     if t and not Near(t[1], t[2], t[3], t[4] or 400) then return nil end
-    return e.tip
+    return tip
 end
 
-local function StepParts(e)
+local function StepPartsRaw(e)
     local d = e.dungeon
     -- the quest giver is busy: wait for him, with a rough countdown
     local left = ns.Quests.WaitLeft(e)
@@ -56,6 +63,16 @@ local function StepParts(e)
     if e.type == "enter" then
         if e.run == 2 then
             return ("Enter %s%s|r again"):format(UI.Hex(C.goldL), d.name), "A quest you got after the first run sends you back in."
+        end
+        -- (more than one way in: which portal)
+        local w = ns.WINGS and ns.WINGS[d.key]
+        if w then
+            local order = PL.WingOrder(d)
+            local first = order and (order.orange == 1 and "orange" or "purple")
+            if first and w.portal[first] then
+                return ("Enter %s%s|r - %s"):format(UI.Hex(C.goldL), d.name, first),
+                    "Take " .. w.portal[first] .. "."
+            end
         end
         return ("Enter %s%s|r"):format(UI.Hex(C.goldL), d.name), "Every quest you can take is collected - time to run it!"
     elseif e.type == "accept" then
@@ -83,6 +100,29 @@ local function StepParts(e)
         if tip then sub = sub .. "\n|cff9d9d9d" .. tip .. "|r" end
         return ("%s%s|r"):format(UI.Hex(C.goldL), title or "Objective"), sub
     end
+end
+
+-- a step in the caves outside a dungeon with more than one way in: say
+-- so, and on which path; inside: the side you are on
+local function StepParts(e)
+    local title, sub = StepPartsRaw(e)
+    local w = e and e.dungeon and ns.WINGS and ns.WINGS[e.dungeon.key]
+    -- (a standing to reach: where you are now)
+    if e and e.needRep and not ns.Quests.StepDone(e) then
+        local st, left = ns.Quests.RepStanding(e.needRep.id)
+        local name = ns.Quests.STANDING[st] or "?"
+        sub = (sub or "") .. ("\n|cff9d9d9dNow: %s%s|r"):format(name,
+            (left and st == e.needRep.standing - 1) and (" - %d to %s (about %d kills)"):format(left, ns.Quests.STANDING[e.needRep.standing], math.ceil(left / 5)) or "")
+    end
+    if w and e.cave and w.caves[e.cave] then
+        sub = "|cff66bbffOutside the dungeon, in the caves - " .. w.caves[e.cave] .. "|r\n" .. (sub or "")
+    elseif w and e.inside and PL.CurrentInstance() == e.dungeon then
+        local wing = PL.CurrentWing(e.dungeon)
+        if wing and w.sides[wing] then
+            sub = (sub or "") .. "\n|cff9d9d9dYou are on " .. w.sides[wing] .. ".|r"
+        end
+    end
+    return title, sub
 end
 
 local TargetPos, Progress -- defined below
@@ -178,13 +218,22 @@ function GD.NearbyOther(me)
     return out
 end
 
+-- (a step whose earlier steps are not done is not for now: the tree by
+-- Woodwyrd before you have the water from inside)
+local function DepsDone(n)
+    for _, dep in ipairs(n.deps or {}) do
+        if dep.type ~= "enter" and dep.quest == n.quest and not PL.EntryDone(dep) then return false end
+    end
+    return true
+end
+
 local function OnTheWay(e, target)
     local me = G.PlayerPos()
     if not (me and e) then return {} end
     local out, seen = {}, {}
     for _, n in ipairs(PL.route or {}) do
         if n ~= e and n.type == "do" and not n.inside and n.quest and not seen[n.uid]
-            and Q.State(n.quest, n.dungeon) == 1 and not PL.EntryDone(n) then
+            and Q.State(n.quest, n.dungeon) == 1 and not PL.EntryDone(n) and DepsDone(n) then
             local pts = {}
             if n.map then
                 for _, sp in ipairs(n.area or n.spots or {}) do pts[#pts + 1] = G.Pos({ map = n.map, x = sp[1], y = sp[2] }) end
@@ -319,6 +368,11 @@ local function Build()
     frame.sideStop:SetPoint("RIGHT", prog, "LEFT", -6, 0)
     frame.sideStop.tip = "Stop the side trip and go back to your plan"
     frame.sideStop:Hide()
+    -- inside a dungeon with more than one side: "not on this side?"
+    frame.wingBtn = UI.Button(frame, "Other side?", 78, 16, function() GD.OtherSide() end)
+    frame.wingBtn:SetPoint("RIGHT", prog, "LEFT", -6, 0)
+    frame.wingBtn.tip = "The guide follows the side you are on by itself. Wrong? Click to say you are on the other side."
+    frame.wingBtn:Hide()
     prog:SetJustifyH("RIGHT")
 
     bar = UI.Bar(frame, 6)
@@ -555,6 +609,11 @@ function GD:Layout()
     local onSide = e and sTotal and PL.side and e.dungeon == PL.sideDungeon
     if onSide then done, total = sDone, sTotal end
     frame.sideStop:SetShown(onSide and true or false)
+    do
+        local inst = PL.CurrentInstance()
+        local w = inst and ns.WINGS and ns.WINGS[inst.key]
+        frame.wingBtn:SetShown((w and not onSide and ns.cdb.selected[inst.key]) and true or false)
+    end
     prog:SetText(total > 0 and ("%d / %d"):format(done, total) or "")
     bar:SetValue(total > 0 and done / total or 0)
 
@@ -1534,6 +1593,27 @@ GD.ViaTarget = ViaTarget
 
 function GD.TargetPosForTest(e) return TargetPos(e) end
 function GD.StepPartsForTest(e) return StepParts(e) end
+-- the button: you are on the other side than the guide thinks
+function GD.OtherSide()
+    local d = PL.CurrentInstance()
+    local w = d and ns.WINGS and ns.WINGS[d.key]
+    if not w then return end
+    ns.cdb.runWing = ns.cdb.runWing or {}
+    local rw = ns.cdb.runWing[d.key] or {}
+    ns.cdb.runWing[d.key] = rw
+    local now = PL.CurrentWing(d) or rw.entered or "orange"
+    local other = now == "orange" and "purple" or "orange"
+    rw.manual, rw.manualAt = other, nil
+    rw.manualAt = (function()
+        local w2 = ns.WINGS[d.key]
+        local sub = (((GetSubZoneText and GetSubZoneText()) or "") .. " " .. ((GetMinimapZoneText and GetMinimapZoneText()) or "")):lower()
+        for k, side in pairs(w2.subzones) do if sub:find(k, 1, true) then return side end end
+    end)()
+    if not rw.entered or rw.entered == now then rw.entered = other end
+    ns.Print("you are on %s - the order inside is changed for it.", w.sides[other])
+    PL:Replan(); ns.RequestUpdate(0)
+end
+function GD._OnTheWayForTest() return OnTheWay(PL.Current and PL.Current(), nil) end
 function GD.ResetVias() wipe(viaStep); wipe(viaActive) end
 
 -- /dr via        save where you stand as the next way point

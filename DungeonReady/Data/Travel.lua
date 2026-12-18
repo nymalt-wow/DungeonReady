@@ -64,6 +64,8 @@ ns.PASSES = {
     { a = 1426, b = 1432, map = 1426, x = 86.24, y = 51.28 },  -- Dun Morogh - Loch Modan (the tunnel)
     { a = 1432, b = 1437, map = 1432, x = 25.0, y = 10.7, name = "North Gate Pass" }, -- Loch Modan - Wetlands
     { a = 1417, b = 1424, map = 1417, x = 20.0, y = 29.5, name = "the gap in Thoradin's Wall" }, -- Arathi - Hillsbrad
+    -- rough: the way through, to be walked and recorded (December 2026)
+    { a = 1448, b = 1450, map = 1448, x = 64.5, y = 8.0, name = "Timbermaw Hold (the tunnel)" }, -- Felwood - Moonglade
 }
 -- places that look like a pass but are not (a fall off a cliff): a pass
 -- learned near one of these is dropped
@@ -632,4 +634,51 @@ ns.BOSS_ORDER = {
     STRAT   = { "n11122", "n10811", "n11058", "n10439", "n16031", "n10440" }, -- .. Ramstein, Ysida, Baron Rivendare
     -- WoW Forever dungeons (learned in game)
     THANES  = { "n261306", "n261319" },                   -- Faldrim Anvilmar, Durgen Dirgehammer (end boss)
+}
+
+----------------------------------------------------------------------
+-- Dungeons with more than one way in (Maraudon): the caves outside with
+-- their paths, the sides inside (found by the subzone you are in), and
+-- what the run is for - that decides the portal you take first.
+-- Steps carry cave = "<path>" (outside) or wing = "<side>" (inside).
+----------------------------------------------------------------------
+ns.WINGS = {
+    MARA = {
+        sides = {
+            orange = "the orange side (Foulspore Cavern)",
+            purple = "the purple side (Wicked Grotto)",
+            falls  = "Poison Falls and Earth Song Falls",
+        },
+        portal = {
+            orange = "the orange portal (Foulspore Cavern) - the right-hand path, with orange crystals",
+            purple = "the purple portal (Wicked Grotto) - the left-hand path, with purple crystals: keep to the upper level",
+        },
+        subzones = { ["foulspore"] = "orange", ["wicked grotto"] = "purple", ["poison falls"] = "falls", ["earth song"] = "falls" },
+        caves = {
+            door   = "by the stone door",
+            middle = "the middle path, between the statues",
+            purple = "the purple way (left - keep to the upper level), to the Wicked Grotto",
+            orange = "the orange way (right), to Foulspore Cavern",
+        },
+        goals = {
+            quests   = { first = "orange", name = "The quests",
+                         text = "Everything in the caves, then the orange portal (Foulspore Cavern). The purple side after." },
+            princess = { first = "purple", skip = "orange", name = "Fastest to Princess",
+                         text = "Only what is on the purple way, then the purple portal (Wicked Grotto). The orange side is left out." },
+        },
+        goalDefault = "quests",
+        goalAsk = "All pre-quests are done. What is this run for? It decides what you do in the caves and which portal you take.",
+    },
+}
+
+----------------------------------------------------------------------
+-- Hand-ins after a dungeon in this order (the way through the zone, so
+-- you end where you fly from) - unless you stand by a later one already
+----------------------------------------------------------------------
+ns.AFTER_ORDER = {
+    -- Maraudon: south to north through Desolace, Nijel's Point (flight
+    -- master) last: the Pariah, Woodwyrd in Shen'dralar, Twisted Evils,
+    -- Vyletongue Corruption, Corruption of Earth and Seed - then what is
+    -- handed in elsewhere (Seed of Life in Moonglade, Shadowshard Fragments)
+    MARA = { 7067, 93404, 7028, 7041, 7029, 7065, 7064, { 7066, 7070, 7068 } },
 }

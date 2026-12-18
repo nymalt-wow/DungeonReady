@@ -1107,6 +1107,227 @@ function IP:Init()
     -- quests of a dungeon you have not chosen, right where you are
     if C_Timer.NewTicker then
         C_Timer.NewTicker(3, function() ns.Safe("side popup", IP.CheckSide) end)
+        C_Timer.NewTicker(2, function() ns.Safe("wings", IP.WingTick) end)
+    end
+    for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
+        ns:On(ev, function() C_Timer.After(0.5, function() ns.Safe("wings", IP.WingTick) end) end)
+    end
+end
+
+
+----------------------------------------------------------------------
+-- Dungeons with more than one way in (Maraudon, ns.WINGS):
+--   * all pre-quests done, close to it: what is the run for (the goal)
+--   * gone in before the things in the caves: what you missed
+--   * where the sides meet: the other side now, or next run
+--   * the side you are on is followed by the subzone (a button in the
+--     guide says otherwise)
+----------------------------------------------------------------------
+local ASK_W = 360
+local ask, askRows = nil, {}
+local function BuildAsk()
+    ask = CreateFrame("Frame", "DungeonReadyWingPopup", UIParent)
+    ask:SetSize(ASK_W, 200)
+    ask:SetFrameStrata("DIALOG")
+    UI.Backdrop(ask)
+    ask:SetMovable(true)
+    ask:SetClampedToScreen(true)
+    local p = ns.db.choicePopupPos
+    if p then ask:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else ask:SetPoint("TOP", UIParent, "TOP", 0, -200) end
+    ask:EnableMouse(true)
+    ask:RegisterForDrag("LeftButton")
+    ask:SetScript("OnDragStart", function() ask:StartMoving() end)
+    ask:SetScript("OnDragStop", function()
+        ask:StopMovingOrSizing()
+        local a, _, b, x, y = ask:GetPoint()
+        ns.db.choicePopupPos = { a, b, x, y }
+    end)
+    ask.head = UI.Text(ask, 12, C.goldL)
+    ask.head:SetPoint("TOPLEFT", 14, -12)
+    ask.head:SetPoint("RIGHT", -28, 0)
+    ask.text = UI.Text(ask, 11, C.text)
+    ask.text:SetPoint("TOPLEFT", 14, -32)
+    ask.text:SetWidth(ASK_W - 28)
+    ask.foot = UI.Text(ask, 10, C.dim or C.text)
+    local close = CreateFrame("Button", nil, ask, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", 2, 2)
+    close:SetScript("OnClick", function() ask:Hide() end)
+    tinsert(UISpecialFrames, "DungeonReadyWingPopup")
+    ask.picked, ask.opts = false, false
+    -- (closed: the first choice)
+    ask:SetScript("OnHide", function()
+        local o = ask.opts
+        ask.opts = false
+        if o and not ask.picked and o[1] and o[1].fn then ns.Safe("wing popup", o[1].fn) end
+        ask.picked = false
+    end)
+    ask:Hide()
+end
+local function AskRow(i)
+    local r = askRows[i]
+    if r then return r end
+    r = UI.Button(ask, "", ASK_W - 28, 22, function(self)
+        local o = ask.opts and ask.opts[self.i]
+        ask.picked = true
+        ask:Hide()
+        if o and o.fn then ns.Safe("wing popup", o.fn) end
+    end)
+    r.i = i
+    r.sub = UI.Text(ask, 10, C.text)
+    r.sub:SetWidth(ASK_W - 36)
+    askRows[i] = r
+    return r
+end
+-- head, text, options { { title, sub, fn } }, foot
+function IP.Ask(head, text, opts, foot)
+    if not ask then BuildAsk() end
+    if ask:IsShown() then return false end
+    ask.head:SetText(head)
+    ask.text:SetText(text or "")
+    ask.opts = opts
+    for _, r in ipairs(askRows) do r:Hide(); r.sub:Hide() end
+    local y = -32 - ask.text:GetStringHeight() - 12
+    for i, o in ipairs(opts) do
+        local r = AskRow(i)
+        r.text:SetText(o.title)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 14, y)
+        r:Show()
+        y = y - 24
+        if o.sub then
+            r.sub:SetText(o.sub)
+            r.sub:ClearAllPoints()
+            r.sub:SetPoint("TOPLEFT", 18, y)
+            r.sub:Show()
+            y = y - r.sub:GetStringHeight() - 8
+        else
+            y = y - 4
+        end
+    end
+    ask.foot:SetText(foot or "")
+    ask.foot:ClearAllPoints()
+    ask.foot:SetPoint("TOPLEFT", 14, y - 2)
+    ask:SetHeight(-y + (foot and 30 or 14))
+    ask:Show()
+    return true
+end
+
+local PL = function() return ns.Planner end
+local function RW(d)
+    ns.cdb.runWing = ns.cdb.runWing or {}
+    ns.cdb.runWing[d.key] = ns.cdb.runWing[d.key] or {}
+    return ns.cdb.runWing[d.key]
+end
+local function Replan() ns.Planner:Replan(); ns.RequestUpdate(0) end
+-- open steps of the dungeon, by a test (left out by the goal: not)
+local function OpenSteps(d, test)
+    local out = {}
+    for _, s in ipairs(d.steps) do
+        if test(s) and ns.StepVisible(s) and not PL().GoalSkip(s) and not ns.Quests.StepDone(s)
+            and (s.type == "accept" or ns.Quests.State(s.quest, d) ~= 0) then
+            out[#out + 1] = s
+        end
+    end
+    return out
+end
+local function Line(s, w)
+    local t = s.where or (s.type == "accept" and ("take " .. (ns.QuestTitle(s.quest, s.dungeon) or "?"))) or (s.text or "?")
+    t = t:match("^([^:-]+)") or t
+    local at = s.cave and w.caves[s.cave]
+    return "- " .. t:gsub("%s+$", "") .. (at and ("  |cff9d9d9d(" .. at .. ")|r") or "")
+end
+
+function IP.ChooseGoal(d, g)
+    ns.cdb.runGoal = ns.cdb.runGoal or {}
+    ns.cdb.runGoal[d.key] = g
+    d._skipSet = nil
+    Replan()
+end
+
+local function AskGoal(d, w)
+    local opts = {}
+    local order = { w.goalDefault }
+    for k in pairs(w.goals) do if k ~= w.goalDefault then order[#order + 1] = k end end
+    for i, k in ipairs(order) do
+        local g = w.goals[k]
+        opts[#opts + 1] = { title = g.name .. (i == 1 and " (recommended)" or ""), sub = g.text,
+            fn = function() IP.ChooseGoal(d, k) end }
+    end
+    IP.Ask(d.name .. ": what is this run for?", w.goalAsk, opts, "Change it later: /dr goal")
+end
+
+local function Entered(d, w, wing)
+    local g = PL().Goal(d)
+    local missed = OpenSteps(d, function(s) return s.cave ~= nil end)
+    local lines = {}
+    if wing ~= w.goals[g].first then
+        lines[#lines + 1] = ("You came in by %s - the order inside is turned round for it."):format(w.sides[wing])
+    end
+    if #missed > 0 then
+        lines[#lines + 1] = "Not done in the caves yet - better done before you go in:"
+        for i, s in ipairs(missed) do if i <= 6 then lines[#lines + 1] = Line(s, w) end end
+        lines[#lines + 1] = "|cff9d9d9dWhat needs them waits: out again and do them, or do them on the next visit.|r"
+    end
+    if #lines == 0 then return end
+    IP.Ask(("Inside %s: %s"):format(d.name, w.sides[wing]), table.concat(lines, "\n"), { { title = "OK" } })
+end
+
+local function AskBack(d, w, rw)
+    local other = rw.entered == "orange" and "purple" or "orange"
+    local left = OpenSteps(d, function(s) return s.wing == other end)
+    if #left == 0 then rw.back = "now" return end
+    local lines = { ("Still to do on %s:"):format(w.sides[other]) }
+    for i, s in ipairs(left) do if i <= 5 then lines[#lines + 1] = Line(s, w) end end
+    lines[#lines + 1] = "Going back through it works, but takes time."
+    IP.Ask(("%s is left"):format(w.sides[other]:gsub("^the ", ""):gsub("^%l", string.upper)), table.concat(lines, "\n"), {
+        { title = "Next run", sub = "Go on to the falls and Princess now.", fn = function() rw.back = "later"; Replan() end },
+        { title = "Go back now", sub = ("Back into %s first."):format(w.sides[other]), fn = function() rw.back = "now"; Replan() end },
+    })
+end
+
+function IP.WingTick()
+    if not ns.WINGS or InCombatLockdown() then return end
+    local inside = PL().CurrentInstance()
+    for key, w in pairs(ns.WINGS) do
+        local d = ns.dungeons[key]
+        if d and ns.cdb.selected[key] then
+            if inside == d then
+                local rw = RW(d)
+                local wing = PL().CurrentWing(d)
+                local changed = false
+                -- (a part of it we do not know as a side: say so once, so the
+                -- names can be added)
+                local sub = GetSubZoneText and GetSubZoneText() or ""
+                IP.unknownSub = IP.unknownSub or {}
+                if not wing and sub ~= "" and not IP.unknownSub[sub] and ns.IsDev() then
+                    IP.unknownSub[sub] = true
+                    ns.Print("in %s at \"%s\" - not known as a side yet. Which side is it?", d.name, sub)
+                end
+                if wing and wing ~= "falls" and not rw.entered then
+                    rw.entered = wing; changed = true
+                    C_Timer.After(1, function() ns.Safe("wing entered", Entered, d, w, wing) end)
+                end
+                if wing ~= rw.now then rw.now = wing; changed = true end
+                if wing == "falls" and rw.entered and not rw.back and not (ask and ask:IsShown()) then AskBack(d, w, rw) end
+                if changed then Replan() end
+            else
+                -- (out again: the next time in starts afresh)
+                if ns.cdb.runWing and ns.cdb.runWing[key] and ns.cdb.runWing[key].entered then
+                    ns.cdb.runWing[key] = nil
+                    Replan()
+                end
+                -- the goal: when all pre-quests are done and you are close
+                if not (ns.cdb.runGoal and ns.cdb.runGoal[key]) and not (ask and ask:IsShown()) then
+                    local e = PL().Current()
+                    local me = ns.Geo.PlayerPos()
+                    local ent = d.entrance and ns.Geo.Pos(d.entrance)
+                    if e and e.dungeon == d and (e.cave or e.type == "enter") and me and ent and me.cont == ent.cont
+                        and ns.Geo.Dist(me, ent) <= 1500 then
+                        AskGoal(d, w)
+                    end
+                end
+            end
+        end
     end
 end
 
