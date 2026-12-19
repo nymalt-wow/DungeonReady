@@ -1013,8 +1013,14 @@ function GD:Layout()
         y = y + 4
     end
 
-    -- level warnings
-    local warns = PL.warnings or {}
+    -- level warnings (and quests you left for later: /dr later takes them back)
+    local warns = {}
+    for _, w in ipairs(PL.warnings or {}) do warns[#warns + 1] = w end
+    for q in pairs(ns.cdb.later or {}) do
+        for _, d in ipairs(PL.Selected()) do
+            if d.titles and d.titles[q] and not ns.Quests.IsCompleted(q) then warns[#warns + 1] = { quest = q, dungeon = d, later = true } end
+        end
+    end
     if #warns > 0 then
         Place(frame.warnHead, y + 2)
         frame.warnHead:SetText(("Locked for now (%d)"):format(#warns))
@@ -1030,7 +1036,9 @@ function GD:Layout()
             local r = Row(warnRows, frame, i, 12)
             UI.SetIcon(r.icon, "lock")
             r.text:SetText(("%s |cff9d9d9d(%s)|r"):format(ns.QuestTitle(w.quest, w.dungeon), w.dungeon.name))
-            if w.run then
+            if w.later then
+                r.right:SetText("|cff9d9d9dlater (/dr later)|r")
+            elseif w.run then
                 r.right:SetText(("run %s first"):format(w.run.name))
             else
                 r.right:SetText(("lvl %d |cff9d9d9d+%d|r"):format(w.level, math.max(0, w.level - level)))
@@ -1899,6 +1907,23 @@ function GD:ComputeLegs(force)
                 legs[2].from = fpPos
             end
         end
+    end
+    -- a flight path just past the target (Moonglade: Remulos is on the way
+    -- to it): the target first - the flight path when you leave
+    local tp = G.Pos(target)
+    if legs and tp and tp.cont == me.cont and #legs > 1 then
+        local keep = {}
+        for i, l in ipairs(legs) do
+            local t = l.to
+            local fpp = t and t.learn and t.isFlight and G.Pos(t)
+            if fpp and i < #legs and G.Dist(me, tp) < G.Dist(me, fpp) and G.Dist(tp, fpp) < 800 then
+                stops[t.id] = nil
+            else
+                l.from = (#keep > 0) and keep[#keep].to or me
+                keep[#keep + 1] = l
+            end
+        end
+        legs = keep
     end
     -- a flight master near the target that you do not have yet
     frame.tipText = nil

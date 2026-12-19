@@ -48,6 +48,7 @@ local function Card(i)
     c.new:SetPoint("LEFT", c.levels, "RIGHT", 6, 0)
     c.info = UI.Text(c, 11, C.dim)
     c.info:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -4)
+    c.badges = UI.Text(c, 10, C.goldL)
     c.check = c:CreateTexture(nil, "OVERLAY")
     c.check:SetSize(22, 22)
     c.check:SetPoint("TOPLEFT", 10, -16)
@@ -294,13 +295,49 @@ function P:Refresh()
                     local col = C[a.status] or C.text
                     c.ring:SetVertexColor(col[1], col[2], col[3], 0.9)
                     c.name:SetText(d.name)
-                    c.levels:SetText(d.levels or "")
+                    c.levels:SetText(d.levels and (d.extra and ("lvl " .. d.levels) or d.levels) or "")
                     c.new:SetText(d.new and "NEW" or "")
+                    -- (an extra: the level kept to the right, the name cut short
+                    -- before it; marks under the name; the reward wraps)
+                    c.levels:ClearAllPoints(); c.name:ClearAllPoints(); c.info:ClearAllPoints()
+                    c.name:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 10, -1)
+                    local textW = W - 38 - 84 - 14
+                    if d.extra then
+                        c.levels:SetPoint("TOPRIGHT", c, "TOPRIGHT", -66, -11)
+                        c.name:SetWidth(textW - 70)
+                        c.name:SetWordWrap(false)
+                        local marks = {}
+                        if d.dev then marks[#marks + 1] = "|cffe8b04a[In development]|r" end
+                        local rt = ns.REP_TRACK and ns.REP_TRACK[d.key]
+                        if rt and rt.safeAt then
+                            local st = ns.Quests.RepStanding(rt.faction)
+                            if st >= rt.safeAt then
+                                marks[#marks + 1] = ("|cff33dd33[%s - %s]|r"):format(ns.Quests.STANDING[st] or "", (rt.safeText or ""):lower())
+                            end
+                        end
+                        c.badges:SetText(table.concat(marks, " "))
+                        c.badges:ClearAllPoints()
+                        c.badges:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -3)
+                        c.badges:SetShown(#marks > 0)
+                        c.info:SetPoint("TOPLEFT", #marks > 0 and c.badges or c.name, "BOTTOMLEFT", 0, -3)
+                        c.info:SetWidth(textW)
+                        c.info:SetWordWrap(true)
+                        c.info:SetJustifyH("LEFT")
+                    else
+                        c.levels:SetPoint("LEFT", c.name, "RIGHT", 6, 0)
+                        c.name:SetWidth(0)
+                        c.badges:Hide()
+                        c.info:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -4)
+                        c.info:SetWidth(0)
+                    end
                     local info
                     if d.extra and a.status ~= "done" then
-                        info = ("%d of %d quests in the chain · %d steps"):format(a.mainDone, a.main, a.steps)
+                        local later = 0
+                        for q in pairs(ns.cdb.later or {}) do if d.titles and d.titles[q] and not ns.Quests.IsCompleted(q) then later = later + 1 end end
+                        local left = a.steps
+                        info = ("%d of %d quests done · %d step%s left"):format(a.mainDone, a.main, left, left == 1 and "" or "s")
+                            .. (later > 0 and (" · %d left for later"):format(later) or "")
                             .. (d.reward and ("\n|cff9d9d9dReward: " .. d.reward .. "|r") or "")
-                            .. (d.duration and ("\n|cff9d9d9dTakes " .. d.duration .. "|r") or "")
                     elseif a.status == "done" then
                         info = ("All %d %squests done"):format(a.main, d.extra and "" or "dungeon ")
                     else
@@ -310,7 +347,23 @@ function P:Refresh()
                     end
                     c.info:SetText(info)
                     for _, l in ipairs(c.locks) do l:Hide() end
-                    local shown = math.min(#a.locks, 4)
+                    local shown = 0
+                    if d.extra and #a.locks > 0 then
+                        -- (one line: the lowest level that opens more, and what)
+                        local low
+                        for _, lk in ipairs(a.locks) do if lk.level and (not low or lk.level < low) then low = lk.level end end
+                        local names = {}
+                        for _, lk in ipairs(a.locks) do if lk.level == low then names[#names + 1] = lk.title end end
+                        local more = #a.locks - math.min(2, #names)
+                        local l = LockLine(c, 1)
+                        l:ClearAllPoints()
+                        l:SetPoint("TOPLEFT", c.info, "BOTTOMLEFT", 0, -3)
+                        l.text:SetText(low and ("Next at level %d: %s%s"):format(low, table.concat(names, ", ", 1, math.min(2, #names)),
+                            more > 0 and (" |cff9d9d9d+%d more|r"):format(more) or "") or ("%d locked quests"):format(#a.locks))
+                        l:Show()
+                        shown = 1
+                    else
+                    shown = math.min(#a.locks, 4)
                     for i = 1, shown do
                         local lk = a.locks[i]
                         local l = LockLine(c, i)
@@ -333,6 +386,7 @@ function P:Refresh()
                         l:Show()
                         shown = shown + 1
                     end
+                    end
                     for _, l in ipairs(toughLines[c] or {}) do l:Hide() end
                     if a.status ~= "done" then
                         for i, tq in ipairs(a.tough or {}) do
@@ -349,6 +403,7 @@ function P:Refresh()
                     end
                     -- (an extra's card has more lines of info: reward, how long)
                     local more = math.max(0, (c.info:GetStringHeight() or 14) - 28)
+                        + ((d.extra and c.badges:IsShown()) and 14 or 0)
                     local hgt = 56 + more + shown * 14
                     c:SetSize(W - 38, hgt)
                     c:ClearAllPoints()
@@ -375,6 +430,8 @@ function P:Refresh()
         startBtn:Enable(); startBtn:SetAlpha(1)
     end
 end
+
+function P._cardsForTest() return cards end
 
 function P:Toggle()
     if not frame then Build() end

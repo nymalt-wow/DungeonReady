@@ -1108,7 +1108,9 @@ function IP:Init()
     if C_Timer.NewTicker then
         C_Timer.NewTicker(3, function() ns.Safe("side popup", IP.CheckSide) end)
         C_Timer.NewTicker(2, function() ns.Safe("wings", IP.WingTick) end)
+        C_Timer.NewTicker(3, function() ns.Safe("rep window", IP.RepUpdate) end)
     end
+    ns:On("UPDATE_FACTION", function() ns.Safe("rep window", IP.RepUpdate) end)
     for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
         ns:On(ev, function() C_Timer.After(0.5, function() ns.Safe("wings", IP.WingTick) end) end)
     end
@@ -1329,6 +1331,183 @@ function IP.WingTick()
             end
         end
     end
+end
+
+
+----------------------------------------------------------------------
+-- Reputation window: where you stand with a faction and how far it is to
+-- the next standings (ns.REP_TRACK). Up by itself while you do the quests
+-- for it; /dr rep shows or hides it any time.
+----------------------------------------------------------------------
+local REP_AT = { [1] = -42000, [2] = -6000, [3] = -3000, [4] = 0, [5] = 3000, [6] = 9000, [7] = 21000, [8] = 42000 }
+local REP_COLOR = { { 0.8, 0.13, 0.13 }, { 1, 0, 0 }, { 0.93, 0.4, 0.13 }, { 1, 1, 0 }, { 0, 0.7, 0.1 }, { 0, 0.7, 0.1 }, { 0, 0.7, 0.1 }, { 0, 0.7, 0.1 } }
+local rep, repRows
+local function RepTrack()
+    -- (the one for the step you are on, or the one you asked for)
+    local e = ns.Planner.Current()
+    local key = e and e.dungeon and ns.REP_TRACK and ns.REP_TRACK[e.dungeon.key] and e.dungeon.key
+    if key then return ns.REP_TRACK[key], true end
+    for k, t in pairs(ns.REP_TRACK or {}) do
+        if ns.cdb.selected[k] or ns.cdb.repShown then return t, false end
+    end
+end
+local function BuildRep()
+    rep = UI.Window("DungeonReadyRep", 300, 150, "Reputation", true)
+    rep.close:SetScript("OnClick", function() ns.cdb.repShown = false; rep:Hide() end)
+    rep.stand = UI.Text(rep, 12, C.text)
+    rep.stand:SetPoint("TOPLEFT", 16, -42)
+    rep.num = UI.Text(rep, 11, C.dim or C.text)
+    rep.num:SetPoint("TOPRIGHT", -16, -42)
+    rep.bar = UI.Bar(rep, 8)
+    rep.bar:SetPoint("TOPLEFT", 16, -60)
+    rep.bar:SetPoint("TOPRIGHT", -16, -60)
+    repRows = {}
+    for i = 1, 3 do
+        local r = {}
+        r.name = UI.Text(rep, 11, C.goldL)
+        r.left = UI.Text(rep, 11, C.text)
+        r.kills = UI.Text(rep, 10, C.dim or C.text)
+        r.note = UI.Text(rep, 10, C.dim or C.text)
+        repRows[i] = r
+    end
+    rep.safe = UI.Text(rep, 11, C.text)
+    rep.foot = UI.Text(rep, 10, C.text)
+    rep.foot:SetWidth(268)
+    rep.foot:SetJustifyH("LEFT")
+    rep:Hide()
+end
+-- reached what you came for (Unfriendly with Timbermaw): go on, or more?
+local function RepReached(t)
+    local key = t.dungeonKey
+    local d = key and ns.dungeons[key]
+    ns.cdb.repAsked = ns.cdb.repAsked or {}
+    if not d or ns.cdb.repAsked[key] or not ns.cdb.selected[key] then return end
+    if not IP.Ask then return end
+    local laterNames = {}
+    for _, q in ipairs(d.later or {}) do laterNames[#laterNames + 1] = ns.QuestTitle(q, d) end
+    local shown = IP.Ask(t.name .. ": " .. (ns.Quests.STANDING[t.safeAt] or "") .. " - safe through",
+        "The furbolgs in the tunnel leave you be now. Go on, or grow more reputation first?", {
+        { title = "On to Moonglade (recommended)",
+          sub = "Hand in what is ready, learn the flight paths on the way, through the tunnel. Left for later: " .. table.concat(laterNames, ", ") .. ".",
+          fn = function()
+              ns.cdb.later = ns.cdb.later or {}
+              for _, q in ipairs(d.later or {}) do if not ns.Quests.IsCompleted(q) and ns.Quests.State(q) == 0 then ns.cdb.later[q] = true end end
+              ns.Planner:Replan(); ns.RequestUpdate(0)
+          end },
+        { title = "Grow reputation first",
+          sub = "Deadwood of the North in Felpaw Village (level 55), feathers, Speak to Salfa and Winterfall Activity in Winterspring - towards Neutral.",
+          fn = function() end },
+    }, "Take them back any time: /dr later")
+    if shown then ns.cdb.repAsked[key] = true end
+end
+
+function IP.RepUpdate()
+    local t, auto = RepTrack()
+    -- (closed during the quests: away until you come back to them)
+    if not auto and ns.cdb.repShown == false then ns.cdb.repShown = nil end
+    local want = t and ((auto and ns.cdb.repShown ~= false) or ns.cdb.repShown)
+    if not want then if rep then rep:Hide() end return end
+    local standing, barMin, barMax, value = ns.Quests.RepInfo(t.faction)
+    if not standing then
+        if ns.cdb.repShown and not IP.repWarned then
+            IP.repWarned = true
+            ns.Print("%s is not in your reputation list yet - kill one of their enemies or take one of their quests first.", t.name)
+        end
+        return
+    end
+    if not rep then BuildRep() end
+    local Q = ns.Quests
+    if t.safeAt and standing >= t.safeAt then RepReached(t) end
+    rep.title:SetText(t.name)
+    local col = REP_COLOR[standing] or { 1, 1, 1 }
+    rep.stand:SetText(UI.Hex(col) .. (Q.STANDING[standing] or "?") .. "|r")
+    rep.num:SetText(("%d / %d"):format(value - barMin, barMax - barMin))
+    rep.bar:SetValue((value - barMin) / math.max(1, barMax - barMin))
+    -- ready to hand in: complete quests in the log, and items you carry
+    local ready, readyParts = 0, {}
+    for _, qv in ipairs(t.quests or {}) do
+        if Q.State(qv[1]) == 2 then
+            ready = ready + qv[2]
+            readyParts[#readyParts + 1] = ("%s +%d"):format(ns.QuestTitle(qv[1], t.dungeonKey and ns.dungeons[t.dungeonKey]) or "?", qv[2])
+        end
+    end
+    for _, ti in ipairs(t.turnIn or {}) do
+        local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
+        local times = math.floor(n / ti.per)
+        if times > 0 then
+            ready = ready + times * ti.rep
+            readyParts[#readyParts + 1] = ("%d %s +%d (%s)"):format(times * ti.per, ti.name, times * ti.rep, ti.at)
+        end
+    end
+    local y, i = -76, 0
+    -- (reached the standing that is what you came for)
+    if t.safeAt and standing >= t.safeAt then
+        rep.safe:SetText("|cff33dd33" .. t.safeText .. "|r")
+        rep.safe:ClearAllPoints(); rep.safe:SetPoint("TOPLEFT", 16, y)
+        rep.safe:Show()
+        y = y - 18
+    else rep.safe:Hide() end
+    for _, target in ipairs(t.show) do
+        if target > standing and REP_AT[target] then
+            i = i + 1
+            local r = repRows[i]
+            if not r then break end
+            local left = REP_AT[target] - value
+            r.name:SetText(Q.STANDING[target])
+            r.name:ClearAllPoints(); r.name:SetPoint("TOPLEFT", 16, y)
+            -- (what is left after what you can hand in now)
+            local after = left - ready
+            r.left:SetText(ready > 0 and (after <= 0 and "|cff33dd33ready|r" or tostring(after)) or tostring(left))
+            r.left:ClearAllPoints(); r.left:SetPoint("TOPRIGHT", -80, y)
+            local need = math.max(0, left - ready)
+            r.kills:SetText((t.perKill and need > 0) and ("%d kills"):format(math.ceil(need / t.perKill)) or "")
+            r.kills:ClearAllPoints(); r.kills:SetPoint("TOPRIGHT", -16, y)
+            r.note:SetText(t.notes[target] or "")
+            r.note:ClearAllPoints(); r.note:SetPoint("TOPLEFT", 16, y - 13)
+            for _, f in pairs(r) do f:Show() end
+            y = y - ((t.notes[target] and 30) or 16)
+        end
+    end
+    for j = i + 1, #repRows do for _, f in pairs(repRows[j]) do f:Hide() end end
+    -- below: one heading per part, one line per thing (the same for any
+    -- faction followed this way)
+    local lines = {}
+    local GOLD, DIM, GREEN = "|cffe8b04a", "|cff9d9d9d", "|cff33dd33"
+    local function Head(txt) lines[#lines + 1] = (#lines > 0 and "\n" or "") .. GOLD .. txt .. "|r" end
+    local function Line(txt, right) lines[#lines + 1] = "  " .. txt .. (right and ("  " .. DIM .. right .. "|r") or "") end
+    if ready > 0 then
+        Head(("Ready to hand in  %s+%d|r"):format(GREEN, ready))
+        for _, p0 in ipairs(readyParts) do Line(p0) end
+    end
+    local take = {}
+    for _, qv in ipairs(t.quests or {}) do
+        if not Q.IsCompleted(qv[1]) and Q.State(qv[1]) ~= 2 then take[#take + 1] = qv end
+    end
+    if #take > 0 then
+        Head("Quests still to take")
+        for _, qv in ipairs(take) do
+            local d0 = t.dungeonKey and ns.dungeons[t.dungeonKey]
+            local later = ns.cdb.later and ns.cdb.later[qv[1]]
+            Line(("%s +%d"):format(ns.QuestTitle(qv[1], d0) or "?", qv[2]), later and "later" or (Q.State(qv[1]) == 1 and "in your log" or nil))
+        end
+    end
+    if t.turnIn and #t.turnIn > 0 then
+        Head("Hand-ins you can repeat")
+        for _, ti in ipairs(t.turnIn) do
+            local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
+            Line(("%s: +%d per %d"):format(ti.name, ti.rep, ti.per))
+            lines[#lines + 1] = ("    %syou have %d - hand in to %s|r"):format(DIM, n, ti.at)
+        end
+    end
+    local foot = table.concat(lines, "\n")
+    if i == 0 then foot = "Everything here is reached." end
+    rep.foot:SetText(foot)
+    rep.foot:ClearAllPoints(); rep.foot:SetPoint("TOPLEFT", 16, y - 4)
+    -- (the height once the text has wrapped: measured again a moment later)
+    local function Fit() rep:SetHeight(-y + 4 + rep.foot:GetStringHeight() + 22) end
+    Fit()
+    rep:Show()
+    if C_Timer and C_Timer.After then C_Timer.After(0, Fit) end
 end
 
 -- when the trip changes (a dungeon picked): look again

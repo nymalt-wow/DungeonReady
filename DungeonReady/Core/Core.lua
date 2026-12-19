@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.155"
+ns.VERSION = "0.11.165"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -419,6 +419,33 @@ SlashCmdList.DUNGEONREADY = function(msg)
                         d.key, st.type, tostring(w.visible), tostring(w.done), tostring(w.state), tostring(w.locked),
                         tostring(w.dropped), tostring(w.optional), tostring(w.goalSkip), tostring(w.route))
                 end
+            end
+        end
+    elseif msg == "later" then
+        -- quests you left for later: back in the plan
+        local n = 0
+        for _ in pairs(ns.cdb.later or {}) do n = n + 1 end
+        ns.cdb.later = nil
+        ns.Planner:Replan(); ns.RequestUpdate(0)
+        ns.Print(n > 0 and "%d quest(s) left for later are back in the plan." or "nothing was left for later.", n)
+    elseif msg == "rep" then
+        -- the reputation window: on or off (on by itself during the quests),
+        -- and a line saying what it found
+        local shown = DungeonReadyRep and DungeonReadyRep:IsShown()
+        ns.cdb.repShown = not shown
+        ns.ItemPopup.repWarned = true -- (the line below says it)
+        local ok, err = pcall(ns.ItemPopup.RepUpdate)
+        if not ok then ns.Print("reputation window: error - %s", tostring(err)) return end
+        if not ns.cdb.repShown then ns.Print("reputation window hidden (/dr rep shows it).") return end
+        for key, t in pairs(ns.REP_TRACK or {}) do
+            local standing, barMin, barMax, value, name = ns.Quests.RepInfo(t.faction)
+            if standing then
+                ns.Print("%s: %s %d / %d.", name or t.name, ns.Quests.STANDING[standing] or "?", value - barMin, barMax - barMin)
+            else
+                ns.Print("%s: not found in your reputation list (by ID: %s, list: %s factions).", t.name,
+                    (GetFactionInfoByID or (C_Reputation and C_Reputation.GetFactionDataByID)) and "asked" or "not in this client",
+                    (C_Reputation and C_Reputation.GetNumFactions and tostring(C_Reputation.GetNumFactions()))
+                    or (GetNumFactions and tostring(GetNumFactions())) or "?")
             end
         end
     elseif msg:match("^goal") then

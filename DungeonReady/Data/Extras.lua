@@ -106,13 +106,14 @@ local function S(q, t, at, where, text, extra)
 end
 table.insert(ns.DUNGEON_LIST, {
     key = "ONYATTUNE",
-    name = "Onyxia attunement (in development)",
+    name = "Onyxia attunement",
+    dev = true,
     extra = true,
     levels = "48+",
     minLevel = 48,
     maxLevel = 60,
     icon = "Interface\\Icons\\INV_Jewelry_Talisman_11",
-    reward = "The Drakefire Amulet - the key to Onyxia's Lair. A long chain through Blackrock Depths and Upper Blackrock Spire (group needed). Under development: tell us what is off.",
+    reward = "The Drakefire Amulet - the key to Onyxia's Lair. Through Blackrock Depths and Upper Blackrock Spire (group).",
     duration = "many sessions - two dungeons on the way",
     titles = {
         [4182] = "Dragonkin Menace", [4183] = "The True Masters", [4184] = "The True Masters", [4185] = "The True Masters",
@@ -196,16 +197,18 @@ local function S(q, t, at, where, text, extra)
 end
 table.insert(ns.DUNGEON_LIST, {
     key = "TIMBERMAW",
-    name = "Timbermaw Hold: safe passage (in development)",
+    name = "Timbermaw Hold: safe passage",
+    dev = true,
     extra = true,
     levels = "45+",
     minLevel = 45,
     maxLevel = 60,
     icon = "Interface\\Icons\\INV_Misc_Head_Centaur_01",
-    reward = "Unfriendly with Timbermaw Hold: their furbolgs leave you be in the tunnel to Moonglade and Winterspring. Quests for Grazle and Nafien in Felwood, Deadwood furbolgs on top (5 reputation each).",
+    reward = "Unfriendly with Timbermaw - safe through the tunnel to Moonglade and Winterspring.",
     duration = "about an hour - depends on where you start",
     titles = {
         [8460] = "Timbermaw Ally", [8462] = "Speak to Nafien", [8461] = "Deadwood of the North", [8465] = "Speak to Salfa",
+        [8464] = "Winterfall Activity",
     },
     steps = {
         S(8460, "accept", GRAZLE, "Grazle", "Grazle, just south of the Emerald Sanctuary", { npcKey = "n11554" }),
@@ -225,15 +228,38 @@ table.insert(ns.DUNGEON_LIST, {
           "Before the tunnel - Unfriendly with Timbermaw Hold: kill more Deadwood furbolgs (5 reputation each) until you are",
           { needRep = { id = 576, standing = 3 }, tip = "At Unfriendly the furbolgs in the tunnel do not attack you." }),
         S(8465, "turnin", SALFA, "Salfa", "Salfa, outside the tunnel on the Winterspring side", { npcKey = "n11556" }),
+        -- more reputation in Winterspring (for later, if you want it)
+        S(8464, "accept", SALFA, "Salfa", "Winterfall Activity - from Salfa", { npcKey = "n11556" }),
+        S(8464, "do", { map = 1452, x = 67.5, y = 36.0 }, "Winterfall Village",
+          "Kill 8 Winterfall Shamans, 8 Den Watchers and 8 Ursas - Winterfall Village, east of Everlook is the best spot",
+          { targets = { "n7439", "n7440", "n7438" }, tip = "Keep the Winterfall Spirit Beads they drop: 5 to Salfa for +50, as often as you like." }),
+        S(8464, "turnin", SALFA, "Salfa", "Back to Salfa", { npcKey = "n11556" }),
     },
+    -- (what "grow reputation" is: left for later when you go straight on)
+    later = { 8461, 8465, 8464 },
 })
 if ns.QUEST_LEVELS then
     for _, q in ipairs({ 8460 }) do ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 48, 45 } end
-    for _, q in ipairs({ 8462, 8461, 8465 }) do ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 55, 45 } end
+    for _, q in ipairs({ 8462, 8461, 8465, 8464 }) do ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or { 55, 45 } end
 end
 if ns.QUEST_PREREQS then
     ns.QUEST_PREREQS[8462] = ns.QUEST_PREREQS[8462] or { 8460 }
     ns.QUEST_PREREQS[8461] = ns.QUEST_PREREQS[8461] or { 8462 }
     ns.QUEST_PREREQS[8465] = ns.QUEST_PREREQS[8465] or { 8462 }
+    ns.QUEST_PREREQS[8464] = ns.QUEST_PREREQS[8464] or { 8465 }
 end
 end
+
+-- reputation shown in its own small window while you do these quests
+-- (/dr rep shows or hides it any time)
+ns.REP_TRACK = ns.REP_TRACK or {}
+ns.REP_TRACK.TIMBERMAW = {
+    dungeonKey = "TIMBERMAW", faction = 576, name = "Timbermaw Hold", perKill = 5, killName = "Deadwood furbolgs",
+    notes = { [3] = "Safe through the tunnel", [4] = "Talk and trade in the tunnel, Kernda's totem quests", [5] = "More from the Timbermaw quartermaster" },
+    safeAt = 3, safeText = "Safe through the tunnel",
+    show = { 3, 4, 5 },
+    quests = { { 8460, 150 }, { 8462, 25 }, { 8461, 150 }, { 8465, 25 }, { 8464, 150 } },
+    -- what you carry that can be handed in: per so many, so much
+    turnIn = { { item = 21377, per = 5, rep = 50, name = "Deadwood Headdress Feathers", short = "Feathers", at = "Grazle or Nafien" },
+               { item = 21383, per = 5, rep = 50, name = "Winterfall Spirit Beads", short = "Beads", at = "Salfa" } },
+}

@@ -65,7 +65,10 @@ ns.PASSES = {
     { a = 1432, b = 1437, map = 1432, x = 25.0, y = 10.7, name = "North Gate Pass" }, -- Loch Modan - Wetlands
     { a = 1417, b = 1424, map = 1417, x = 20.0, y = 29.5, name = "the gap in Thoradin's Wall" }, -- Arathi - Hillsbrad
     -- rough: the way through, to be walked and recorded (December 2026)
-    { a = 1448, b = 1450, map = 1448, x = 64.5, y = 8.0, name = "Timbermaw Hold (the tunnel)" }, -- Felwood - Moonglade
+    -- (walked and recorded 19 December 2026: the way into the tunnel; the way
+    -- through it is in ns.VIAS below)
+    { a = 1448, b = 1450, map = 1448, x = 65.0, y = 8.3, name = "Timbermaw Hold (the tunnel)", -- Felwood - Moonglade
+      rep = { id = 576, need = 3, name = "Timbermaw", advice = "Do the Timbermaw extra first?" } },
 }
 -- places that look like a pass but are not (a fall off a cliff): a pass
 -- learned near one of these is dropped
@@ -126,6 +129,26 @@ ns.VIA_SECS = {
 ns.VIA_DEEP = { "1455:", "1434:27.5:77.8" } -- (Booty Bay: the way up goes round over itself)
 
 ns.VIAS = {
+    -- Timbermaw Hold: through the tunnel from Felwood to Moonglade (walked
+    -- and recorded 19 December 2026). Inside the tunnel there is no zone
+    -- map, so those points are on the Kalimdor map.
+    ["1414:52.4:22.1"] = {
+        { map = 1448, x = 65.0, y = 8.3, note = "Into the tunnel" },
+        { map = 1448, x = 65.4, y = 6.9, note = "Then left" },
+        { map = 1448, x = 64.9, y = 6.0, note = "Then right" },
+        { map = 1448, x = 64.6, y = 3.3, note = "Then right" },
+        { map = 1448, x = 65.2, y = 3.2, note = "Jump down on the right side of the bridge, then left under it" },
+        { map = 1448, x = 65.4, y = 2.1 },
+        { map = 1448, x = 65.4, y = 1.1, note = "Then right" },
+        { map = 1448, x = 65.9, y = 0.8, note = "Then left" },
+        { map = 1414, x = 52.3, y = 23.0 },
+        { map = 1414, x = 52.3, y = 22.6, note = "Then left" },
+        { map = 1414, x = 52.2, y = 22.5, note = "Then right" },
+        { map = 1414, x = 52.2, y = 22.4, note = "Then right" },
+        { map = 1414, x = 52.4, y = 22.3 },
+        { map = 1414, x = 52.3, y = 22.3, note = "Then left" },
+        { map = 1414, x = 52.4, y = 22.1, note = "Out of the tunnel - Moonglade" },
+    },
     -- Ironforge: the tunnel under the city to the Hall of Thanes quest givers
     ["1455:33.0:48.2"] = { -- Afadra Dunwall, from the top
         { map = 1455, x = 44.13, y = 51.91 }, { map = 1455, x = 39.46, y = 51.67 },

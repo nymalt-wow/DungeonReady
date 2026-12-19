@@ -425,6 +425,8 @@ end
 local function Active(s, locked)
     if not ns.StepVisible(s) or Excluded(s) then return false end
     if GoalSkip(s) then return false end
+    -- (left for later, your choice: "on to Moonglade")
+    if ns.cdb.later and ns.cdb.later[s.quest] then return false end
     if Dropped(s.quest, s.dungeon) then return false end
     if locked[s.quest] then return false end
     if Optional(s) and Q.State(s.quest, s.dungeon) == 0 and ns.cdb.manual[s.uid] == nil then return false end

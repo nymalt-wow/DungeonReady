@@ -30,7 +30,22 @@ function M.WantedNpc()
     local e = ns.Planner.Current()
     if not e then return end
     local n = e.npcKey and ns.NPCS[e.npcKey]
-    if not n and e.targets then n = ns.NPCS[e.targets[1]] end
+    if not n and e.targets then
+        -- (the first one still needed: an objective "<name> slain 6/6" is done)
+        local objs = e.quest and ns.Quests.Objectives and ns.Quests.Objectives(e.quest) or {}
+        for _, key in ipairs(e.targets) do
+            local t = ns.NPCS[key]
+            local done = false
+            if t and t.name then
+                local want = t.name:lower()
+                for _, o in ipairs(objs) do
+                    if o.done and o.text and o.text:lower():find(want, 1, true) then done = true break end
+                end
+            end
+            if t and not done then n = t break end
+        end
+        n = n or ns.NPCS[e.targets[1]]
+    end
     if n and n.id and n.id > 0 then return n end
 end
 

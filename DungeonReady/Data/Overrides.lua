@@ -172,6 +172,8 @@ local FIX = {
         n7153 = { id = 7153, name = "Deadwood Warrior" }, n7155 = { id = 7155, name = "Deadwood Pathfinder" },
         n7154 = { id = 7154, name = "Deadwood Gardener" }, n7156 = { id = 7156, name = "Deadwood Den Watcher" },
         n7157 = { id = 7157, name = "Deadwood Avenger" }, n7158 = { id = 7158, name = "Deadwood Shaman" },
+        n7439 = { id = 7439, name = "Winterfall Shaman" }, n7440 = { id = 7440, name = "Winterfall Den Watcher" },
+        n7438 = { id = 7438, name = "Winterfall Ursa" },
     },
     steps = {},
     levels = {

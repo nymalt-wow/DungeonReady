@@ -382,9 +382,64 @@ end
 
 -- your standing with a faction (1 Hated ... 4 Neutral ... 8 Exalted), and
 -- how far to the next one
+-- (by ID where the game has it; else by name in the reputation list -
+-- WoW Forever may not answer by ID)
+local REP_NAMES = { [576] = "Timbermaw Hold" }
+-- (the newer client: C_Reputation, a table per faction)
+local function FromData(d)
+    if d and d.reaction and d.name then
+        return d.reaction, d.currentReactionThreshold, d.nextReactionThreshold, d.currentStanding, d.name
+    end
+end
+function Q.RepInfo(id)
+    local CR = C_Reputation
+    if CR and CR.GetFactionDataByID then
+        local ok, d = pcall(CR.GetFactionDataByID, id)
+        if ok and d then
+            local a, b, c, e, f = FromData(d)
+            if a then return a, b, c, e, f end
+        end
+    end
+    if CR and CR.GetNumFactions and CR.GetFactionDataByIndex then
+        local want = REP_NAMES[id]
+        local function Scan()
+            for i = 1, CR.GetNumFactions() do
+                local d = CR.GetFactionDataByIndex(i)
+                if d and (d.factionID == id or (want and d.name == want)) and not (d.isHeader and not d.isHeaderWithRep) then
+                    return FromData(d)
+                end
+            end
+        end
+        local a, b, c, e, f = Scan()
+        if a then return a, b, c, e, f end
+        if CR.ExpandAllFactionHeaders then
+            CR.ExpandAllFactionHeaders()
+            a, b, c, e, f = Scan()
+            if a then return a, b, c, e, f end
+        end
+    end
+    if GetFactionInfoByID then
+        local ok, name, _, standing, barMin, barMax, value = pcall(GetFactionInfoByID, id)
+        if ok and standing then return standing, barMin, barMax, value, name end
+    end
+    local want = REP_NAMES[id]
+    if want and GetNumFactions and GetFactionInfo then
+        for i = 1, GetNumFactions() do
+            local name, _, standing, barMin, barMax, value, _, _, isHeader, isCollapsed = GetFactionInfo(i)
+            if name == want and not isHeader then return standing, barMin, barMax, value, name end
+        end
+        -- (behind a collapsed heading: open them all for a moment)
+        if ExpandAllFactionHeaders then
+            ExpandAllFactionHeaders()
+            for i = 1, GetNumFactions() do
+                local name, _, standing, barMin, barMax, value, _, _, isHeader = GetFactionInfo(i)
+                if name == want and not isHeader then return standing, barMin, barMax, value, name end
+            end
+        end
+    end
+end
 function Q.RepStanding(id)
-    if not GetFactionInfoByID then return 0 end
-    local _, _, standing, barMin, barMax, value = GetFactionInfoByID(id)
+    local standing, _, barMax, value = Q.RepInfo(id)
     return standing or 0, barMax and value and (barMax - value) or nil
 end
 local STANDING = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }

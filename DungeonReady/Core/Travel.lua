@@ -95,6 +95,21 @@ function T.HasMount()
     if not skill then ns.cdb.seenMounted = nil return false end
     return OwnMount() ~= false
 end
+-- a way that needs a standing with a faction (Timbermaw Hold, the tunnel
+-- to Moonglade): safe or not, and how far it is
+function T.RepNote(r)
+    if not r then return "" end
+    local st, _, barMax, value = ns.Quests.RepInfo(r.id)
+    st = st or 0
+    local S = ns.Quests.STANDING
+    if st >= r.need then
+        return ("\n|cff33dd33%s: %s - safe through, do not attack them|r"):format(r.name, S[st] or "?")
+    end
+    local left = (barMax and value and st == r.need - 1) and (barMax - value) or nil
+    return ("\n|cffff6060%s: %s - they attack you in the tunnel%s. %s|r"):format(r.name, S[st] or "not met yet",
+        left and (" (%d to %s)"):format(left, S[r.need]) or "", r.advice or "")
+end
+
 function T.Verb() return T.HasMount() and "Ride" or "Run" end
 
 -- right now: how fast you move (standing still: how fast you usually go)
@@ -110,6 +125,14 @@ end
 -- left-over flight masters in the game data that you can never learn
 -- ("zzOLDPowderfuse Port", at Ratchet): not real ones
 local function Unused(name) return type(name) == "string" and (name:find("^zz") or name:find("^ZZ")) end
+-- flight masters only one class can use (the druids' at Nighthaven)
+local CLASS_ONLY = { [62] = "DRUID", [63] = "DRUID" }
+local function NotForMe(id)
+    local need = CLASS_ONLY[id]
+    if not need then return false end
+    local _, cls = UnitClass("player")
+    return cls ~= need
+end
 local purged = setmetatable({}, { __mode = "k" })
 local function FactionTable()
     local f = ns.PlayerFaction() or "?"
@@ -117,7 +140,7 @@ local function FactionTable()
     local t = ns.db.flights[f]
     if not purged[t] then
         purged[t] = true
-        for id, n in pairs(t) do if Unused(n.name) or Unused(n.full) then t[id] = nil end end
+        for id, n in pairs(t) do if Unused(n.name) or Unused(n.full) or NotForMe(id) then t[id] = nil end end
     end
     return t
 end
@@ -136,7 +159,7 @@ local function SaveNode(map, node)
     local x, y = node.position.x * 100, node.position.y * 100
     local c = G.World(map, x, y)
     if not c then return end
-    if Unused(node.name) then return end
+    if Unused(node.name) or NotForMe(node.nodeID) then return end
     local name = (node.name or ""):gsub(",.*$", "") -- "Sentinel Hill, Westfall" -> "Sentinel Hill"
     FactionTable()[node.nodeID] = { name = name, full = node.name, map = map, x = x, y = y }
 end
@@ -661,7 +684,7 @@ function T.Passes()
                 if PairKey(l.zA, l.zB) == PairKey(p.a, p.b) and G.Dist(l, pos) < 600 then replaced = true break end
             end
             if not replaced then
-                pos.isPass, pos.zA, pos.zB, pos.name, pos.gate = true, p.a, p.b, p.name, p.gate
+                pos.isPass, pos.zA, pos.zB, pos.name, pos.gate, pos.rep = true, p.a, p.b, p.name, p.gate, p.rep
                 out[#out + 1] = pos
             end
         end
@@ -1352,7 +1375,7 @@ function T.LegText(l)
             out = (into == l.to.zA) and l.to.zB or l.to.zA
         end
         return ("%s through the pass from %s to |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(T.Verb(),
-            G.ZoneName(out), G.ZoneName(into), G.ZoneName(l.to.map), G.Coords(l.to))
+            G.ZoneName(out), G.ZoneName(into), G.ZoneName(l.to.map), G.Coords(l.to)) .. T.RepNote(l.to.rep)
     elseif l.kind == "walk" and l.to.isCave then
         return ("Go to the cave entrance  |cff9d9d9d(%s %s)|r"):format(G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.portKey then
