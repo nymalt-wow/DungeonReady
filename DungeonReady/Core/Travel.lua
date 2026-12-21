@@ -127,6 +127,21 @@ end
 local function Unused(name) return type(name) == "string" and (name:find("^zz") or name:find("^ZZ")) end
 -- flight masters only one class can use (the druids' at Nighthaven)
 local CLASS_ONLY = { [62] = "DRUID", [63] = "DRUID" }
+-- a flight master the other faction has (Flame Crest for the Horde), in our
+-- list of flight masters: not yours, whatever the game data says
+local function OtherSide(name)
+    if type(name) ~= "string" then return false end
+    local me = (ns.PlayerFaction() or ""):sub(1, 1)
+    local nm = name:gsub(",.*$", "")
+    local theirs = false
+    for _, e in ipairs(ns.FLIGHT_NPCS or {}) do
+        if e[3] == nm then
+            if not e[1] or e[1] == me then return false end
+            theirs = true
+        end
+    end
+    return theirs
+end
 local function NotForMe(id)
     local need = CLASS_ONLY[id]
     if not need then return false end
@@ -140,7 +155,9 @@ local function FactionTable()
     local t = ns.db.flights[f]
     if not purged[t] then
         purged[t] = true
-        for id, n in pairs(t) do if Unused(n.name) or Unused(n.full) or NotForMe(id) then t[id] = nil end end
+        for id, n in pairs(t) do
+            if Unused(n.name) or Unused(n.full) or NotForMe(id) or OtherSide(n.name) then t[id] = nil end
+        end
     end
     return t
 end
@@ -159,7 +176,7 @@ local function SaveNode(map, node)
     local x, y = node.position.x * 100, node.position.y * 100
     local c = G.World(map, x, y)
     if not c then return end
-    if Unused(node.name) or NotForMe(node.nodeID) then return end
+    if Unused(node.name) or NotForMe(node.nodeID) or OtherSide(node.name) then return end
     local name = (node.name or ""):gsub(",.*$", "") -- "Sentinel Hill, Westfall" -> "Sentinel Hill"
     FactionTable()[node.nodeID] = { name = name, full = node.name, map = map, x = x, y = y }
 end
@@ -629,7 +646,7 @@ end
 -- full of level 20-30 worgen and undead)
 local ZONE_LEVEL = {
     [1434] = 37, [1431] = 24, [1437] = 25, [1424] = 25, [1417] = 35, [1418] = 40,
-    [1427] = 47, [1428] = 55, [1435] = 39, [1419] = 50, [1430] = 58, [1425] = 45,
+    [1427] = 47, [1428] = 52, [1435] = 39, [1419] = 50, [1430] = 58, [1425] = 45,
     [1422] = 55, [1423] = 57, [1416] = 35, [1433] = 20, [1421] = 15,
     [1442] = 20, [1443] = 35, [1444] = 45, [1441] = 30, [1446] = 45, [1449] = 52,
     [1451] = 57, [1448] = 51, [1452] = 57, [1447] = 52, [1440] = 24, [1445] = 40,
@@ -681,10 +698,17 @@ function T.Passes()
         if pos then
             local replaced = false
             for _, l in ipairs(out) do
-                if PairKey(l.zA, l.zB) == PairKey(p.a, p.b) and G.Dist(l, pos) < 600 then replaced = true break end
+                if PairKey(l.zA, l.zB) == PairKey(p.a, p.b) and G.Dist(l, pos) < 600 then
+                    replaced = true
+                    -- (the ways in stay: the learned one is the same pass)
+                    if l.zA == p.a then l.mouthA, l.mouthB = p.mouthA, p.mouthB else l.mouthA, l.mouthB = p.mouthB, p.mouthA end
+                    l.mouthName = p.mouthName
+                    break
+                end
             end
             if not replaced then
                 pos.isPass, pos.zA, pos.zB, pos.name, pos.gate, pos.rep = true, p.a, p.b, p.name, p.gate, p.rep
+                pos.mouthA, pos.mouthB, pos.mouthName = p.mouthA, p.mouthB, p.mouthName
                 out[#out + 1] = pos
             end
         end
@@ -970,7 +994,7 @@ local function PortsAsNodes()
     for key, p in pairs(ns.PORTS) do
         local pos = p.map and p.x and G.Pos(p)
         if pos then
-            pos.name, pos.portKey, pos.approx = p.name, key, p.approx
+            pos.name, pos.portKey, pos.approx, pos.short = p.name, key, p.approx, p.short
             nodes[#nodes + 1] = pos
             byKey[key] = pos
         end
@@ -1065,7 +1089,12 @@ function T.Route(from, to, toName, avoid)
             local a1, a2 = Zones(a)
             local b1, b2 = Zones(b)
             local bad = 0
-            for _, z in ipairs({ a1, a2, b1, b2 }) do if T.Dangerous(z) then bad = 1 end end
+            -- (the zone you are going to anyway is no detour to avoid: in it,
+            -- the way there is the way there - Yuka in Burning Steppes at 49)
+            local t1, t2 = Zones(to)
+            for _, z in ipairs({ a1, a2, b1, b2 }) do
+                if T.Dangerous(z) and z ~= t1 and z ~= t2 then bad = 1 end
+            end
             -- (only a few steps in a town to its flight master are let off -
             -- not a long walk through the zone to it: Booty Bay at level 16)
             local short = G.Dist(a, b) < 300
@@ -1152,6 +1181,14 @@ function T.Route(from, to, toName, avoid)
         local last = merged[#merged]
         if l.kind == "walk" and last and last.kind == "walk" and not last.to.isPass and not last.to.isCave then
             last.to = l.to
+        elseif l.kind == "fly" and last and last.kind == "fly" and last.to == l.from and not l.from.learn then
+            -- (one flight: the game flies on over the stops by itself - not
+            -- "fly to Menethil Harbor, then fly to Aerie Peak")
+            local function Hop(a, b) return T.FlightTime(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY end
+            last.via = last.via or {}
+            last.via[#last.via + 1] = last.to.name
+            last.hops = (last.hops or (Hop(last.from, last.to) + FLY_OVERHEAD)) + Hop(l.from, l.to)
+            last.to = l.to
         elseif not (l.kind == "walk" and G.Dist(l.from, l.to) < (l.to.isPass and 60 or NEAR) and l.to ~= to) then
             merged[#merged + 1] = l
         end
@@ -1169,6 +1206,37 @@ function T.Route(from, to, toName, avoid)
             else l.into = zB end
             l.out = (l.into == zA) and zB or zA
         end
+    end
+    -- a pass inside a mountain (Blackrock Mountain): in by its way in on
+    -- the side you come from, out by the one on the other side - unless
+    -- you are inside already, or not going far past it
+    do
+        local out = {}
+        local function Mouth(p, zone)
+            local m = (zone == p.zA) and p.mouthA or (zone == p.zB) and p.mouthB
+            local pos = m and G.Pos(m)
+            if pos then pos.isCave, pos.mouth, pos.name = true, true, p.mouthName end
+            return pos
+        end
+        for i, l in ipairs(merged) do
+            local prevPass = merged[i - 1] and merged[i - 1].to.isPass and merged[i - 1].to
+            if l.kind == "walk" and l.to.isPass and l.out then
+                local m = Mouth(l.to, l.out)
+                if m and G.Dist(l.from, l.to) > G.Dist(m, l.to) + 50 then
+                    out[#out + 1] = { kind = "walk", from = l.from, to = m, seconds = 0 }
+                    l = { kind = l.kind, from = m, to = l.to, into = l.into, out = l.out, seconds = 0 }
+                end
+            elseif l.kind == "walk" and prevPass and merged[i - 1].into then
+                local m = Mouth(prevPass, merged[i - 1].into)
+                if m and G.Dist(l.from, l.to) > G.Dist(l.from, m) + 50 then
+                    m.mouthOut = true
+                    out[#out + 1] = { kind = "walk", from = l.from, to = m, seconds = 0 }
+                    l = { kind = l.kind, from = m, to = l.to, seconds = 0 }
+                end
+            end
+            out[#out + 1] = l
+        end
+        merged = out
     end
     T._walkCost = WalkCost
     -- a pass you do not cross (you are in the same zone before and after it,
@@ -1208,6 +1276,7 @@ function T.Route(from, to, toName, avoid)
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
         elseif l.kind == "fly" then
             l.seconds = (T.FlightTime(l.from.id, l.to.id) or G.Dist(l.from, l.to) * FLY_DETOUR / FLY) + FLY_OVERHEAD
+            if l.hops and l.hops > l.seconds then l.seconds = l.hops end
         elseif l.kind == "hearth" then l.seconds = HEARTH_CAST
         else
             -- a boat, a zeppelin, a swim: its own time
@@ -1351,17 +1420,31 @@ end
 local KIND_TEXT = {
     boat = "Take the boat", zeppelin = "Take the zeppelin", tram = "Take the Deeprun Tram", airship = "Take the airship",
     swim = "Swim along the coast (keep close to the shore)",
+    portal = "Step into the portal",
 }
+-- where a place is, as the zone map shows it (a flight master is kept on
+-- the continent's map: "Searing Gorge 37.8, 30.6", not "Eastern Kingdoms")
+local function Where(p)
+    local z = p and G.ZoneAt(p)
+    if z and z ~= p.map and G.IsZone(z) then
+        local x, y = G.MapPos(p, z)
+        if x then return G.ZoneName(z), ("%.1f, %.1f"):format(x, y) end
+    end
+    return G.ZoneName(p.map), G.Coords(p)
+end
+T.Where = Where
+
 -- one line of text per leg
 function T.LegText(l)
     if l.kind == "walk" and l.to.isFlight and l.to.learn then
         local tp = G.Pos(l.to)
         local what = (tp and not T.TaxiSeen(tp.cont)) and "and open the flight map (learn it if you lack it)" or "and learn the flight path"
+        local zn, xy = Where(l.to)
         return ("Go to the flight master in |cffffd100%s|r%s " .. what .. "  |cff9d9d9d(%s %s)|r"):format(
-            l.to.name or "?", l.to.npc and (" (" .. l.to.npc .. ")") or "", G.ZoneName(l.to.map), G.Coords(l.to))
+            l.to.name or "?", l.to.npc and (" (" .. l.to.npc .. ")") or "", zn, xy)
     elseif l.kind == "walk" and l.to.isFlight then
-        return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(
-            l.to.name or "?", G.ZoneName(l.to.map), G.Coords(l.to))
+        local zn, xy = Where(l.to)
+        return ("Go to the flight master in |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(l.to.name or "?", zn, xy)
     elseif l.kind == "walk" and l.to.isPass and l.to.gate then
         -- a city gate is no pass: in or out of the city
         local inCity = G.ZoneOf(l.from.map) == l.to.zA
@@ -1376,6 +1459,9 @@ function T.LegText(l)
         end
         return ("%s through the pass from %s to |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(T.Verb(),
             G.ZoneName(out), G.ZoneName(into), G.ZoneName(l.to.map), G.Coords(l.to)) .. T.RepNote(l.to.rep)
+    elseif l.kind == "walk" and l.to.isCave and l.to.mouth then
+        return ("%s %s |cffffd100%s|r  |cff9d9d9d(%s %s)|r"):format(T.Verb(), l.to.mouthOut and "out of" or "into",
+            l.to.name or "the mountain", G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.isCave then
         return ("Go to the cave entrance  |cff9d9d9d(%s %s)|r"):format(G.ZoneName(l.to.map), G.Coords(l.to))
     elseif l.kind == "walk" and l.to.portKey then
@@ -1389,11 +1475,15 @@ function T.LegText(l)
     elseif l.kind == "fly" and l.from.learn then
         return ("Learn the flight path here, then fly to |cffffd100%s|r"):format(l.to.name or "?")
     elseif l.kind == "fly" then
-        return ("Fly to |cffffd100%s|r%s"):format(l.to.name or "?",
+        return ("Fly to |cffffd100%s|r%s%s"):format(l.to.name or "?",
+            l.via and ("  |cff9d9d9d(over %s - one flight)|r"):format(table.concat(l.via, ", ")) or "",
             l.to.guess and "  |cff9d9d9d(if you have this flight path)|r" or "")
     elseif l.kind == "hearth" then
         return ("Use your Hearthstone (%s)"):format(l.to.name or "?")
     else
+        if l.kind == "portal" then
+            return ("Step into the portal to |cffffd100%s|r"):format(l.from.short or l.to.name or "?")
+        end
         return ("%s: %s to |cffffd100%s|r"):format(KIND_TEXT[l.kind] or "Travel", l.from.name or "?", l.to.name or "?")
     end
 end

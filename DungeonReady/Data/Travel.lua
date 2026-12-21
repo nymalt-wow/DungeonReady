@@ -22,6 +22,11 @@ ns.PORTS = {
     auberdine_men    = { name = "Auberdine dock (boat to Menethil)",     map = 1439, x = 32.3, y = 44.1 },
     auberdine_rut    = { name = "Auberdine dock (boat to Rut'theran)",   map = 1439, x = 33.2, y = 40.0 },
     ruttheran        = { name = "Rut'theran Village dock",               map = 1438, x = 54.9, y = 96.7 },
+    -- the pink tree portal between Darnassus and Rut'theran Village (Wowhead
+    -- comment: Darnassus 30,41 on the west side of the Temple Gardens,
+    -- Rut'theran 55,89 on the hill) - the only way down for the flight master
+    darn_portal      = { name = "the portal to Rut'theran Village (west side of the Temple Gardens)", map = 1457, x = 30.0, y = 41.0, short = "Rut'theran Village" },
+    rut_portal       = { name = "Rut'theran Village (the portal up to Darnassus)", map = 1438, x = 55.0, y = 89.0, short = "Darnassus" },
     menethil         = { name = "Menethil Harbor docks",                 map = 1437, x = 4.9,  y = 57.0 },
     menethil_south   = { name = "Menethil Harbor south pier (Theramore)", map = 1437, x = 5.0, y = 63.4 },
     theramore        = { name = "Theramore docks",                       map = 1445, x = 71.5, y = 56.3 },
@@ -51,6 +56,18 @@ ns.PORTS = {
 ns.PASSES = {
     { a = 1437, b = 1417, map = 1437, x = 51.0, y = 8.5, name = "Thandol Span" },     -- Wetlands - Arathi Highlands
     { a = 1429, b = 1433, map = 1429, x = 94.2, y = 72.3, name = "Three Corners" },   -- Elwynn Forest - Redridge (walked: the road east)
+    { a = 1433, b = 1428, map = 1433, x = 41.5, y = 6.5, name = "the pass to Burning Steppes" }, -- Redridge - Burning Steppes (walked, December 2026)
+    -- Searing Gorge - Burning Steppes: mountains all round, the only way on
+    -- foot is through Blackrock Mountain
+    -- (the border inside the mountain, learned by Bartur; mouthA: the way
+    -- in on the Burning Steppes side - you go in there, not at the rock.
+    -- On the Searing Gorge side the arrow found the way out by itself)
+    -- learned by Bartur (December 2026)
+    { a = 1446, b = 1441, map = 1446, x = 51.3, y = 20.9, name = "the road north out of Tanaris" },
+    { a = 1440, b = 1448, map = 1440, x = 55.7, y = 28.8, name = "the road from Ashenvale into Felwood" },
+    { a = 1419, b = 1435, map = 1419, x = 52.1, y = 4.6, name = "the road north out of the Blasted Lands" },
+    { a = 1428, b = 1427, map = 1428, x = 28.47, y = 18.88, name = "through Blackrock Mountain",
+      mouthA = { map = 1428, x = 29.4, y = 38.3 }, mouthName = "Blackrock Mountain" },
     -- learned in game (Bartur, December 2026)
     { a = 1429, b = 1431, map = 1429, x = 76.6, y = 87.6 },   -- Elwynn Forest - Duskwood
     { a = 1424, b = 1416, map = 1424, x = 30.2, y = 26.5 },   -- Hillsbrad Foothills - Alterac Mountains
@@ -614,6 +631,7 @@ ns.TRANSPORTS = {
     { a = "stormwind_harbor", b = "auberdine_sw", kind = "boat",    faction = "Alliance", minutes = 4 },
     { a = "tram_sw",          b = "tram_if",      kind = "tram",    faction = "Alliance", minutes = 2 },
     { a = "auberdine_rut",    b = "ruttheran",    kind = "boat",    faction = "Alliance", minutes = 3 },
+    { a = "darn_portal",      b = "rut_portal",   kind = "portal",  minutes = 0.1, wait = 0 },
     -- the three-stop boat sails one way: Auberdine -> Menethil -> Southshore -> Auberdine
     { a = "auberdine_men",    b = "menethil",     kind = "boat",    faction = "Alliance", minutes = 4, oneway = true },
     { a = "menethil",         b = "southshore",   kind = "boat",    faction = "Alliance", minutes = 4, oneway = true },

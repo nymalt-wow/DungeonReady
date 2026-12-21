@@ -10,7 +10,7 @@ local C = UI.C
 -- Guide window: the current step, how to get there, what comes next.
 ----------------------------------------------------------------------
 local W = 360
-local TOP = 76       -- where the step content starts (below header, banner and bar)
+local TOP = 102      -- where the step content starts (below header, banner, tabs and bar)
 local COLLAPSED = 38 -- height of the header bar alone
 local frame, bar, prog
 local cur = {}       -- widgets of the current step
@@ -35,6 +35,15 @@ local function StepTip(e)
     local t = e.tipNear
     -- (a tip only for some classes: stealth)
     local tip = e.tip
+    -- (a tip for when you do not have something: the Mallet of Zul'Farrak)
+    if e.tipNoItem and not ns.Quests.HasItem(e.tipNoItem.items)
+        and not (e.tipNoItem.unlessDone and ns.Quests.IsCompleted(e.tipNoItem.unlessDone)) then
+        tip = tip and (tip .. "\n" .. e.tipNoItem.text) or e.tipNoItem.text
+    end
+    if e.factionTip then
+        local ft = e.factionTip[ns.PlayerFaction() or ""]
+        if ft then tip = tip and (tip .. "\n" .. ft) or ft end
+    end
     if e.classTip then
         local _, cls = UnitClass("player")
         local ct = e.classTip[cls or ""]
@@ -74,6 +83,12 @@ local function StepPartsRaw(e)
                     "Take " .. w.portal[first] .. "."
             end
         end
+        -- (been in already and left before the end: go on from there)
+        local begun, left = PL.RunBegun(d)
+        if begun then
+            return ("Go back into %s%s|r"):format(UI.Hex(C.goldL), d.name),
+                ("You left before the end - %d step%s left inside. Go on where you stopped."):format(left, left == 1 and "" or "s")
+        end
         return ("Enter %s%s|r"):format(UI.Hex(C.goldL), d.name), "Every quest you can take is collected - time to run it!"
     elseif e.type == "accept" then
         local note = e.quest and ns.QUEST_NOTES and ns.QUEST_NOTES[e.quest]
@@ -107,6 +122,45 @@ end
 local function StepParts(e)
     local title, sub = StepPartsRaw(e)
     local w = e and e.dungeon and ns.WINGS and ns.WINGS[e.dungeon.key]
+    -- (a hand-in that turns grey soon, or has: say so)
+    if e and e.type == "turnin" and e.quest and PL.GreyAt then
+        local g = PL.GreyAt(e.quest)
+        local lvl = UnitLevel("player") or 1
+        if g and lvl >= g then
+            sub = (sub or "") .. "\n|cff9d9d9dGrey now - little XP, but the reward is still yours.|r"
+        elseif g and g - lvl <= 2 then
+            sub = (sub or "") .. ("\n|cffffd100Hand in soon - turns grey at level %d.|r"):format(g)
+        end
+    end
+    -- (quests of a dungeon you did not choose, to pick up right here)
+    if e and e._alsoHere then
+        local t = {}
+        for k, a in ipairs(e._alsoHere) do
+            if k <= 2 then t[#t + 1] = ("%s |cff9d9d9d(%s)|r"):format(ns.QuestTitle(a.q, a.d) or "?", a.d.name) end
+        end
+        if #e._alsoHere > 2 then t[#t + 1] = ("+%d"):format(#e._alsoHere - 2) end
+        sub = (sub or "") .. "\n|cffe8b04aAlso here:|r " .. table.concat(t, ", ")
+    end
+    -- (a hand-in or a quest to take inside the dungeon: before you leave)
+    if e and e.inside and (e.type == "turnin" or e.type == "accept") and not ns.Quests.StepDone(e) then
+        sub = (sub or "") .. "\n|cffff8040Before you leave the dungeon|r |cff9d9d9d- once you are out, it takes a new run.|r"
+    end
+    -- (a step only the dead can do)
+    if e and e.ghost and not ns.Quests.StepDone(e) then
+        if UnitIsGhost and UnitIsGhost("player") then
+            sub = (sub or "") .. "\n|cff9d9d9dAs a spirit: run back to his tomb - he is only there for the dead. Then rise on the platform beside the lava, not in it.|r"
+        elseif e.dieAt then
+            sub = (sub or "") .. "\n|cffffd100Only the dead see him:|r |cff9d9d9djump into the lava at the end of the chain (the arrow shows where), release, and run back as a spirit - the quest and the next one are both taken from him as a spirit.|r"
+        end
+    end
+    -- (an elite out in the world)
+    if e and e.type == "do" and e.quest and ns.ELITE_WORLD and ns.ELITE_WORLD[e.quest] then
+        sub = (sub or "") .. "\n|cffff8040Elite - bring a group.|r"
+    end
+    -- (well above your level: picked up now, done later)
+    if e and e.type == "accept" and e._earlyAccept then
+        sub = (sub or "") .. ("\n|cff9d9d9dPick it up now, while you are here - the rest waits till level %d.|r"):format(e._earlyAccept)
+    end
     -- (a standing to reach: where you are now)
     if e and e.needRep and not ns.Quests.StepDone(e) then
         local st, left = ns.Quests.RepStanding(e.needRep.id)
@@ -375,6 +429,18 @@ local function Build()
     frame.wingBtn:Hide()
     prog:SetJustifyH("RIGHT")
 
+    -- two tabs: Now (the step) and Overview (your dungeons) - one window
+    local function Tab(which)
+        ns.cdb.guideTab = which
+        GD:Layout()
+        if ns.ItemPopup and ns.ItemPopup.OverviewUpdate then ns.ItemPopup.OverviewUpdate() end
+    end
+    frame.tabNow = UI.Button(frame, "Now", 60, 18, function() Tab("now") end)
+    frame.tabNow:SetPoint("TOPLEFT", 12, -64)
+    frame.tabOv = UI.Button(frame, "Overview", 150, 18, function() Tab("over") end)
+    frame.tabOv:SetPoint("LEFT", frame.tabNow, "RIGHT", 4, 0)
+    frame.tabOv.tip = "Your dungeons: what is left before each run, what comes inside, hand-ins"
+
     bar = UI.Bar(frame, 6)
     bar:SetPoint("TOPLEFT", 12, -(TOP - 10))
     bar:SetPoint("TOPRIGHT", -12, -(TOP - 10))
@@ -392,6 +458,7 @@ local function Build()
     cur.where:SetPoint("TOPLEFT", cur.sub, "BOTTOMLEFT", 0, -3)
     cur.where:SetWidth(W - 70)
     cur.obj = UI.Text(frame, 11, C.text)
+    GD._cur = cur -- (for the tests)
     cur.obj:SetPoint("TOPLEFT", cur.where, "BOTTOMLEFT", 0, -4)
     cur.obj:SetWidth(W - 70)
 
@@ -661,10 +728,32 @@ function GD:Layout()
             frame.title:SetText(frame.title:GetText() .. ("  |cff9d9d9d%d/%d|r"):format(done, total))
         end
         GD:ShowContent(false)
+        if frame.tabNow then frame.tabNow:Hide(); frame.tabOv:Hide() end
+        if ns.ItemPopup and ns.ItemPopup.OverviewHide then ns.ItemPopup.OverviewHide() end
         frame:SetHeight(COLLAPSED)
         GD:UpdateTargetButton()
         return
     end
+    -- the tabs: which one, and a short status on Overview ("1 ready")
+    local tab = ns.cdb.guideTab == "over" and "over" or "now"
+    frame.tabNow:Show(); frame.tabOv:Show()
+    frame.tabNow.text:SetTextColor(tab == "now" and 1 or 0.6, tab == "now" and 0.82 or 0.6, tab == "now" and 0 or 0.6)
+    frame.tabOv.text:SetTextColor(tab == "over" and 1 or 0.6, tab == "over" and 0.82 or 0.6, tab == "over" and 0 or 0.6)
+    local short = ns.ItemPopup and ns.ItemPopup.OverviewShort and ns.ItemPopup.OverviewShort() or ""
+    frame.tabOv.text:SetText("Overview" .. (short ~= "" and ("  " .. short) or ""))
+    -- (as wide as its text: "Overview  1 ready 2 hand-ins" does not spill out)
+    local tw = frame.tabOv.text:GetStringWidth()
+    if type(tw) == "number" and tw > 0 then frame.tabOv:SetWidth(math.min(tw + 20, W - 90)) end
+    if tab == "over" then
+        GD:ShowContent(false)
+        frame.dIcon:Show(); frame.banner:Show(); prog:Show(); bar:Show()
+        frame.tabNow:Show(); frame.tabOv:Show()
+        local h = ns.ItemPopup and ns.ItemPopup.OverviewInGuide and ns.ItemPopup.OverviewInGuide(frame, TOP) or 0
+        frame:SetHeight(TOP + h + 10)
+        GD:UpdateTargetButton()
+        return
+    end
+    if ns.ItemPopup and ns.ItemPopup.OverviewHide then ns.ItemPopup.OverviewHide() end
     GD:ShowContent(true)
 
     for _, r in ipairs(legRows) do r:Hide() end
@@ -694,7 +783,18 @@ function GD:Layout()
         elseif total > 0 then
             frame.empty:SetText("|cff73d973All done!|r Every quest for your dungeons is finished.\nPick new dungeons with the |cffe8b04aDungeons|r button above (or |cffe8b04a/dr pick|r).")
         else
-            frame.empty:SetText("Nothing to do for the chosen dungeons at your level.")
+            -- (a run waiting for pre-quests that open at a higher level)
+            local w
+            for _, d in ipairs(PL.Selected()) do
+                if d._waitLevel and (not w or d._waitLevel < w._waitLevel) then w = d end
+            end
+            if w then
+                frame.empty:SetText(("|cffffd100%s waits for level %d|r - %d quest%s for it open%s then. Going in now leaves %s.\nOr open the Overview tab and click Go in now."):format(
+                    w.name, w._waitLevel, w._waitCount, w._waitCount == 1 and "" or "s", w._waitCount == 1 and "s" or "",
+                    w._waitCount == 1 and "it out" or "them out"))
+            else
+                frame.empty:SetText("Nothing to do for the chosen dungeons at your level.")
+            end
         end
         y = TOP - 4 + math.max(76, frame.empty:GetStringHeight() + 12)
     else
@@ -733,23 +833,40 @@ function GD:Layout()
             if objs and #objs > 0 then
                 local lines = {}
                 for _, o in ipairs(objs) do
-                    lines[#lines + 1] = (o.done and "|cff73d973" or "|cffd9d9d9") .. "• " .. o.text .. "|r"
+                    -- (where each one is: the zone, and what drops it - Ironfur
+                    -- Liver in Feralas from Ironfur Bears, Roc Gizzard in Tanaris)
+                    local where = ""
+                    local item = o.text and (o.text:match("^%d+/%d+%s+(.+)$") or o.text:match("^(.-):%s*%d+/%d+$"))
+                    if item and not o.done and e.dungeon then
+                        local low = item:lower()
+                        for _, st in ipairs(e.dungeon.steps) do
+                            if st.quest == e.quest and st.type == "do" and st.text and st.text:lower():find(low, 1, true) then
+                                local zone = st.map and G.ZoneName(st.map)
+                                local mob = st.text:match("drops from ([^,]+)") or st.text:match("[Kk]ill ([^,%-]+)")
+                                where = ("  |cff9d9d9d- %s%s|r"):format(zone or "", mob and (" (" .. mob:gsub("%s+or%s.*$", ""):gsub("%s+$", "") .. ")") or "")
+                                break
+                            end
+                        end
+                    end
+                    lines[#lines + 1] = (o.done and "|cff73d973" or "|cffd9d9d9") .. "• " .. o.text .. "|r" .. where
                 end
                 objText = table.concat(lines, "\n")
             end
         end
         -- going in: what you carry and what is still missing
         if e.type == "enter" then
-            local lines = {}
+            -- (short: the list is on the Overview tab) - only what is missing
+            -- by name
+            local have, inside, lines = 0, 0, {}
             for _, c in ipairs(PL.Checklist(e.dungeon)) do
-                if c.have then
-                    lines[#lines + 1] = "|cff73d973+ " .. ns.QuestTitle(c.quest, e.dungeon) .. "|r"
-                elseif c.insideStart then
-                    lines[#lines + 1] = "|cff9d9d9d  " .. ns.QuestTitle(c.quest, e.dungeon) .. " (starts inside)|r"
+                if c.have then have = have + 1
+                elseif c.insideStart then inside = inside + 1
                 else
                     lines[#lines + 1] = ("|cffff6060- %s|r |cff9d9d9d(%s)|r"):format(ns.QuestTitle(c.quest, e.dungeon), c.npc or "?")
                 end
             end
+            table.insert(lines, 1, ("|cff73d973%d in your log|r%s  |cff9d9d9d(the list: Overview)|r"):format(have,
+                inside > 0 and (", %d more come inside"):format(inside) or ""))
             objText = table.concat(lines, "\n")
         end
         cur.obj:SetText(objText)
@@ -1038,6 +1155,12 @@ function GD:Layout()
             r.text:SetText(("%s |cff9d9d9d(%s)|r"):format(ns.QuestTitle(w.quest, w.dungeon), w.dungeon.name))
             if w.later then
                 r.right:SetText("|cff9d9d9dlater (/dr later)|r")
+            elseif w.incomplete then
+                r.right:SetText("|cff9d9d9dnot complete yet|r")
+            elseif w.after then
+                r.right:SetText(("|cff9d9d9dafter %s|r"):format(ns.QuestTitle(w.after, w.dungeon)))
+            elseif w.early then
+                r.right:SetText(("at lvl %d |cff9d9d9d+%d|r"):format(w.level, math.max(0, w.level - level)))
             elseif w.run then
                 r.right:SetText(("run %s first"):format(w.run.name))
             else
@@ -1714,12 +1837,32 @@ end
 -- Target button: macro text and visibility (out of combat only; in combat
 -- it is only faded, protected frames cannot be hidden then)
 local pendingTarget
+local FM_NEAR = 400 -- yards: the flight master is the one to target
+function GD.FlightTargetNpc()
+    local l = legs and legs[1]
+    if not l then return end
+    -- (walking up to him, or standing by him with the flight next)
+    local f = (l.kind == "walk" and l.to and l.to.isFlight and l.to)
+        or (l.kind == "fly" and not l.onBoard and l.from and l.from.isFlight and l.from)
+    if not (f and f.npc) then return end
+    local me = G.PlayerPos()
+    if not (me and G.Dist(me, f) <= FM_NEAR) then return end
+    -- (his place as the route has it: the distance from that, not from map
+    -- numbers worked out again - Guthrum at Aerie Peak came out 2364 yd off)
+    return { name = f.npc, map = f.map, x = f.x, y = f.y, pos = f }
+end
+
 function GD:UpdateTargetButton()
     local tb = frame and frame.targetBtn
     if not tb then return end
     local show = frame:IsShown() and not ns.cdb.collapsed and current ~= nil and frame.btns:IsShown()
     -- the macro follows the step even when the button is hidden (key binding)
     local npc = current and ns.Marker and ns.Marker.WantedNpc()
+    -- (on the way to a flight master, close by: him, not the quest NPC far
+    -- away at the end - Lanie Reed at Thorium Point, not Talonaxe)
+    local fm = GD.FlightTargetNpc()
+    tb.fmName = fm and fm.name or nil
+    if fm then npc = fm end
     if InCombatLockdown() then
         tb:SetAlpha(show and 1 or 0)
         pendingTarget = true
@@ -1759,7 +1902,7 @@ function GD:TargetRange()
         return
     end
     local me = G.PlayerPos()
-    local p = npc.map and npc.x and G.Pos(npc)
+    local p = npc.pos or (npc.map and npc.x and G.Pos(npc))
     local reach = REACH
     if not p and current then
         -- mobs found in many places: how far is the area of this step?
@@ -1912,14 +2055,18 @@ function GD:ComputeLegs(force)
     -- to it): the target first - the flight path when you leave
     local tp = G.Pos(target)
     if legs and tp and tp.cont == me.cont and #legs > 1 then
-        local keep = {}
+        local keep, dropped = {}, false
         for i, l in ipairs(legs) do
             local t = l.to
             local fpp = t and t.learn and t.isFlight and G.Pos(t)
             if fpp and i < #legs and G.Dist(me, tp) < G.Dist(me, fpp) and G.Dist(tp, fpp) < 800 then
                 stops[t.id] = nil
+                dropped = true
             else
-                l.from = (#keep > 0) and keep[#keep].to or me
+                -- (only after a leg taken out: a flight's start is the flight
+                -- master, not "your position" - the arrow needs him)
+                if dropped then l.from = (#keep > 0) and keep[#keep].to or me end
+                dropped = false
                 keep[#keep + 1] = l
             end
         end
@@ -1968,6 +2115,10 @@ end
 
 function GD:Tick()
     if not frame:IsShown() then return end
+    -- (came near the flight master, or left him: the button follows)
+    local fm = GD.FlightTargetNpc()
+    local tb = frame.targetBtn
+    if tb and (fm and fm.name or nil) ~= tb.fmName and not InCombatLockdown() then GD:UpdateTargetButton() end
     GD:TargetRange()
     -- walked into a dungeon (or out): the arrow goes (or comes back) at once
     local inside = PL.CurrentInstance() and true or false
@@ -2006,7 +2157,13 @@ function GD:Tick()
     -- moment you take off)
     local legKey = l1 and (("%s:%.1f:%.1f:%s:%s"):format(tostring(l1.map), l1.x or 0, l1.y or 0,
         tostring(G.ZoneOf(me2 and me2.map)), tostring(GD.wasOnTaxi))) or nil
-    if legs and before ~= #legs then GD:Layout(); GD:SetWaypoint(false)
+    -- (the kind of the first leg changed - the hearthstone used, a flight
+    -- taken: the arrow follows, also on a step with spots)
+    local kind1 = legs and legs[1] and legs[1].kind or nil
+    local kindChanged = kind1 ~= GD.wpKind1
+    GD.wpKind1 = kind1
+    if kindChanged or GD.wpHearth and kind1 ~= "hearth" then GD:Layout(); GD:SetWaypoint(false)
+    elseif legs and before ~= #legs then GD:Layout(); GD:SetWaypoint(false)
     elseif legKey ~= GD.legKey and not (current and current.spots) then GD:Layout(); GD:SetWaypoint(false)
     elseif GD.followVia then GD:SetWaypoint(false) end -- along a swim / a way up to a flight master
     GD.legKey = legKey
@@ -2131,6 +2288,28 @@ end
 
 function GD:SetWaypoint(announce)
     local corpse = GD.CorpsePos()
+    -- (a step only the dead can do - Franclorn: go there as a spirit; and
+    -- remember where to rise afterwards)
+    if corpse and current and current.ghost and not ns.Quests.StepDone(current) then
+        if current.rise then ns.cdb.riseAt = current.rise end
+        corpse = nil
+    end
+    if corpse and ns.cdb.riseAt then
+        local r = ns.cdb.riseAt
+        GD.followVia = nil
+        GD.atCorpse = true
+        ns.Waypoint.Set(r.map, r.x, r.y, r.text, announce, 5)
+        return
+    end
+    -- (alive, and the step wants you dead first: where to die)
+    if not corpse and current and current.dieAt and not ns.Quests.StepDone(current)
+        and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
+        local d = current.dieAt
+        GD.followVia = nil
+        GD.atCorpse = nil
+        ns.Waypoint.Set(d.map, d.x, d.y, d.text, announce, 4)
+        return
+    end
     if corpse then
         GD.followVia = nil
         GD.atCorpse = true
@@ -2164,13 +2343,26 @@ function GD:SetWaypoint(announce)
         end
     end
     spotKey = nil
+    -- (the hearthstone first: not the flight master at the other end yet -
+    -- in Booty Bay, "Flight master: Gadgetzan" made no sense)
+    local h = legs and legs[1]
+    GD.wpHearth = nil
+    if h and h.kind == "hearth" and h.to and h.to.map then
+        GD.wpHearth = true
+        GD.followVia = nil
+        local where = h.to.name or "your inn"
+        ns.Waypoint.Set(h.to.map, h.to.x, h.to.y, ("Use your Hearthstone first (%s)"):format(where), announce)
+        return
+    end
     local p, pl
     for _, l in ipairs(legs or {}) do
         -- walk: where you walk to; fly / boat: the flight master or dock to go to
         -- (a swim you do yourself: once at the water, on to where you land)
         local dest = (l.kind == "walk" or l.kind == "swim") and l.to
             or (l.kind ~= "hearth" and not l.onBoard and l.from) or nil
-        if dest and dest.map and not dest.approx and dest.name ~= "your position" then p, pl = dest, l break end
+        -- (a flight master's place may be only roughly known - still the one
+        -- to go to, not the quest NPC after the flight)
+        if dest and dest.map and (not dest.approx or dest.isFlight) and dest.name ~= "your position" then p, pl = dest, l break end
     end
     local final = not p
     if not p and current then p = Where(current) end
@@ -2464,9 +2656,9 @@ function GD:Init()
         local map, x, y = G.Player()
         ns.cdb.deathPos = map and { map = map, x = x, y = y } or nil
     end)
-    ns:On("PLAYER_UNGHOST", function() ns.cdb.deathPos = nil; if frame then GD:SetWaypoint(false) end end)
+    ns:On("PLAYER_UNGHOST", function() ns.cdb.deathPos = nil; ns.cdb.riseAt = nil; if frame then GD:SetWaypoint(false) end end)
     ns:On("PLAYER_ALIVE", function()
-        if not (UnitIsGhost and UnitIsGhost("player")) then ns.cdb.deathPos = nil end
+        if not (UnitIsGhost and UnitIsGhost("player")) then ns.cdb.deathPos = nil; ns.cdb.riseAt = nil end
         if frame then GD:SetWaypoint(false) end
     end)
     Build()

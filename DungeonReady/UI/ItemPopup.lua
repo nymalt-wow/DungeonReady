@@ -840,13 +840,24 @@ end
 
 -- part of your plan (a chosen dungeon or extra, or the side trip)?
 local function InPlan(q, title)
+    -- (a quest in more than one dungeon - The God Hakkar is in the Sunken
+    -- Temple and in Lower Blackrock Spire: Owner names one you chose first)
     local d = ns.Quests.Owner(q, title)
+    -- (a follow-up of a quest of a dungeon you chose: part of it too)
+    if not d or not ns.cdb.selected[d.key] then
+        for _, pre in ipairs(ns.Quests.Prereqs(q) or {}) do
+            local pd = ns.Quests.Owner(pre)
+            if pd and ns.cdb.selected[pd.key] then return true, pd end
+        end
+    end
     if not d then return false end
     if ns.cdb.selected[d.key] then return true, d end
     local st = ns.cdb.sideTrip
     if st and st.key == d.key then return true, d end
     return false, d
 end
+
+IP._InPlan = InPlan
 
 local function BuildAuto()
     autoBox = CreateFrame("Frame", "DungeonReadyAutoQuestPopup", UIParent)
@@ -939,7 +950,16 @@ function IP.CheckAuto()
             autoTaken[q] = nil -- gone from the log already
         else
             local plan, d = InPlan(q, e.title)
-            if plan then
+            -- (a quest of a dungeon's chain - To The Hinterlands for the Sunken
+            -- Temple - is no quest to drop, chosen or not: the overview shows
+            -- it under its dungeon)
+            local chain = d ~= nil
+            if not chain then
+                for _, pre in ipairs(ns.Quests.Prereqs(q) or {}) do
+                    if ns.Quests.Owner(pre) then chain = true break end
+                end
+            end
+            if plan or chain then
                 autoTaken[q] = nil
             else
                 list[#list + 1] = { q = q, title = e.title, d = d }
@@ -1109,6 +1129,10 @@ function IP:Init()
         C_Timer.NewTicker(3, function() ns.Safe("side popup", IP.CheckSide) end)
         C_Timer.NewTicker(2, function() ns.Safe("wings", IP.WingTick) end)
         C_Timer.NewTicker(3, function() ns.Safe("rep window", IP.RepUpdate) end)
+        C_Timer.NewTicker(3, function() ns.Safe("run ready", IP.RunTick) end)
+        C_Timer.NewTicker(5, function() ns.Safe("same trip", IP.PairTick) end)
+        C_Timer.NewTicker(3, function() ns.Safe("leave check", IP.LeaveTick) end)
+        C_Timer.NewTicker(2, function() ns.Safe("overview", IP.OverviewUpdate) end)
     end
     ns:On("UPDATE_FACTION", function() ns.Safe("rep window", IP.RepUpdate) end)
     for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
@@ -1160,7 +1184,10 @@ local function BuildAsk()
     ask:SetScript("OnHide", function()
         local o = ask.opts
         ask.opts = false
-        if o and not ask.picked and o[1] and o[1].fn then ns.Safe("wing popup", o[1].fn) end
+        -- (or the one marked close = true)
+        local pick = o and o[1]
+        for _, x in ipairs(o or {}) do if x.close then pick = x end end
+        if o and not ask.picked and pick and pick.fn then ns.Safe("wing popup", pick.fn) end
         ask.picked = false
     end)
     ask:Hide()
@@ -1508,6 +1535,373 @@ function IP.RepUpdate()
     Fit()
     rep:Show()
     if C_Timer and C_Timer.After then C_Timer.After(0, Fit) end
+end
+
+
+----------------------------------------------------------------------
+-- A dungeon ready to run (everything for it out in the world done):
+-- run it now, or keep collecting - asked when it gets ready and again
+-- when you come close to it. And an overview over the guide: your
+-- dungeons and how they stand, and hand-ins left from others.
+----------------------------------------------------------------------
+local RUN_NEAR = 600 -- seconds of travel to the entrance: "close"
+local function RunNow(d)
+    ns.cdb.runNow = d.key
+    ns.Planner:Replan(); ns.RequestUpdate(0)
+end
+IP.RunNow = RunNow
+local function AskRun(d, near)
+    local est
+    local me = ns.Geo.PlayerPos()
+    local ent = d.entrance and ns.Geo.Pos(d.entrance)
+    if me and ent and me.cont == ent.cont then est = ns.Travel.Estimate(me, ent) end
+    local where = ent and ("Entrance: %s - about %s from here."):format(ns.Geo.ZoneName(ent.map), est and ns.Mins(est) or "?") or ""
+    IP.Ask(("%s is ready"):format(d.name),
+        (near and "You are close to it, and every quest for it is collected.\n" or "Every quest for it is collected.\n") .. "|cff9d9d9d" .. where .. "|r", {
+        { title = "Keep collecting", sub = "On with the pre-quests for the others. It stays ready in the overview.",
+          fn = function() end },
+        { title = "Run it now", sub = "The way to " .. d.name .. " next - the rest of the trip after the run.",
+          fn = function() RunNow(d) end },
+        { title = "Show the Overview", sub = "What each of your dungeons still needs - then you choose.",
+          fn = function() ns.cdb.guideTab = "over"; if ns.Guide and ns.Guide.Layout then ns.Guide:Layout() end; IP.OverviewUpdate() end },
+    })
+end
+-- Same trip: a dungeon you did not choose, whose chain stops at an NPC
+-- your trip goes to (Talonaxe) - asked once per chain
+function IP.PairTick()
+    if InCombatLockdown() or ns.Planner.CurrentInstance() or (ask and ask:IsShown()) then return end
+    if UnitOnTaxi and UnitOnTaxi("player") then return end
+    local o = ns.Planner.PairOffer()
+    if not o then return end
+    local key = o.d.key .. ":" .. o.npc -- (one question per dungeon and NPC)
+    ns.cdb.pairAsked = ns.cdb.pairAsked or {}
+    if ns.cdb.pairAsked[key] then return end
+    ns.cdb.pairAsked[key] = true
+    local npc = ns.NPCS[o.npc]
+    local who = npc and npc.name or "an NPC"
+    local where = o.at and o.at._pos and ns.Geo.ZoneName(o.at._pos.map) or ""
+    -- the quests, in their order in the data
+    local lines, seen = {}, {}
+    for _, s in ipairs(o.d.steps) do
+        if s.quest and o.quests[s.quest] and not seen[s.quest] then
+            seen[s.quest] = true
+            lines[#lines + 1] = ("%d. %s"):format(#lines + 1, ns.QuestTitle(s.quest, o.d) or "?")
+        end
+    end
+    local text = ("You are going to %s (%s). The %s chain stops there too - do it first and you go there once, not twice.\n\n%s\n\n|cff9d9d9dAbout %s more now, saves about %s later.|r"):format(
+        who, where, o.d.name, table.concat(lines, "\n"), ns.Mins(o.now), ns.Mins(o.later))
+    IP.Ask("Same trip: " .. o.d.name, text, {
+        { title = "Add to this trip", sub = "Only these quests, first - " .. o.d.name .. " stays not chosen.",
+          fn = function() ns.cdb.sideTrip = { key = o.d.key, quests = o.quests }; Replan() end },
+        { title = "Choose " .. o.d.name, sub = "The whole dungeon in your plan.",
+          fn = function() ns.cdb.selected[o.d.key] = true; Replan() end },
+        { title = "No thanks", sub = "Not asked again for this.", close = true,
+          fn = function() ns.cdb.pairNo = ns.cdb.pairNo or {}; ns.cdb.pairNo[key] = true end },
+    })
+end
+
+-- Before you leave the dungeon: hand-ins and quests to take that are only
+-- in there - asked once per run
+function IP.LeaveTick()
+    if InCombatLockdown() or (ask and ask:IsShown()) then return end
+    local d, left = ns.Planner.LeaveCheck()
+    if not d then IP._leaveSaid = nil return end
+    local key = d.key .. ":" .. #left
+    if IP._leaveSaid == key then return end
+    IP._leaveSaid = key
+    local lines = {}
+    for _, n in ipairs(left) do
+        local npc = n.npcKey and ns.NPCS[n.npcKey]
+        lines[#lines + 1] = ("%s %s%s"):format(n.type == "turnin" and "Hand in" or "Take", ns.QuestTitle(n.quest, n.dungeon) or "?",
+            npc and npc.name and (" - " .. npc.name) or "")
+            .. (n.tip and ("\n|cff9d9d9d   " .. n.tip .. "|r") or "")
+    end
+    IP.Ask("Before you leave " .. d.name, "Only this is left in here:\n\n" .. table.concat(lines, "\n")
+        .. "\n\n|cff9d9d9dOnce you are out, it takes a new run.|r", {
+        { title = "OK", sub = "The guide shows the way to them.", close = true, fn = function() end },
+    })
+    local short = {}
+    for _, l in ipairs(lines) do short[#short + 1] = l:gsub("\n.*$", "") end
+    ns.Print("|cffff8040Before you leave %s:|r %s.", d.name, table.concat(short, ", "))
+end
+
+function IP.RunTick()
+    if InCombatLockdown() or ns.Planner.CurrentInstance() or (ask and ask:IsShown()) then return end
+    ns.cdb.runAsk = ns.cdb.runAsk or {}
+    local me = ns.Geo.PlayerPos()
+    for _, r in ipairs(ns.Planner.RunStatus()) do
+        local key = r.d.key
+        local was = ns.cdb.runAsk[key]
+        if r.state ~= "ready" then
+            ns.cdb.runAsk[key] = nil
+        elseif ns.cdb.runNow ~= key and not r.d.extra then
+            local ent = r.d.entrance and ns.Geo.Pos(r.d.entrance)
+            local near = me and ent and me.cont == ent.cont and ns.Travel.Estimate(me, ent) <= RUN_NEAR
+            if not was then
+                ns.cdb.runAsk[key] = near and "near" or "asked"
+                AskRun(r.d, near)
+                return
+            elseif was == "asked" and near then
+                ns.cdb.runAsk[key] = "near"
+                AskRun(r.d, true)
+                return
+            end
+        end
+    end
+end
+
+-- the overview: one line, opened with a click
+local ov, ovRows = nil, {}
+-- a row of the overview: a name, and three numbers in columns on the right
+-- (to pick up · for the run · runs) - or one text on the right
+local COL = { 34, 86, 146 } -- right edges, from the right: runs, in the run, to pick up
+local function OvRow(i)
+    local r = ovRows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, ov)
+    r:SetHeight(15)
+    r.c = {}
+    for k = 1, 3 do
+        r.c[k] = UI.Text(r, 11, C.text)
+        r.c[k]:SetPoint("RIGHT", -(k == 1 and 2 or COL[k - 1] + 4), 0)
+        r.c[k]:SetWidth(COL[k] - (k == 1 and 2 or COL[k - 1] + 4))
+        r.c[k]:SetJustifyH("RIGHT")
+        r.c[k]:SetWordWrap(false)
+    end
+    r.right = UI.Text(r, 11, C.dim or C.text)
+    r.right:SetPoint("RIGHT", -2, 0)
+    r.right:SetJustifyH("RIGHT")
+    r.right:SetWordWrap(false)
+    -- (the left text stops where the right part starts: no overlap, a long
+    -- name ends in "...")
+    r.left = UI.Text(r, 11, C.text)
+    r.left:SetPoint("LEFT", 2, 0)
+    r.left:SetJustifyH("LEFT")
+    r.left:SetWordWrap(false)
+    r:SetScript("OnClick", function(self)
+        if self.run then RunNow(self.run)
+        elseif self.choose then
+            ns.cdb.selected[self.choose.key] = true
+            if ns.cdb.sideTrip and ns.cdb.sideTrip.key == self.choose.key then ns.cdb.sideTrip = nil end
+            ns.Planner:Replan(); ns.RequestUpdate(0)
+            ns.Print("%s chosen.", self.choose.name)
+        elseif self.open then
+            ns.cdb.ovOpenD = ns.cdb.ovOpenD or {}
+            local cur = ns.Planner.Current and ns.Planner.Current()
+            local now = ns.cdb.ovOpenD[self.open]
+            if now == nil then now = cur and cur.dungeon and cur.dungeon.key == self.open or false end
+            ns.cdb.ovOpenD[self.open] = not now
+            IP.OverviewUpdate()
+        end
+    end)
+    -- (the header row explains the columns)
+    r:SetScript("OnEnter", function(self)
+        if not self.tip or not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        for k, t in ipairs(self.tip) do
+            if k == 1 then GameTooltip:SetText(t, 1, 1, 1, 1, true) else GameTooltip:AddLine(t, 0.8, 0.8, 0.8, true) end
+        end
+        GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    ovRows[i] = r
+    return r
+end
+local function BuildOverview(guide)
+    -- (inside the guide, on its Overview tab: no frame of its own)
+    ov = CreateFrame("Frame", "DungeonReadyOverview", guide)
+    ov.line = UI.Text(ov, 11, C.goldL)
+    ov.line:SetPoint("TOPLEFT", 10, -6)
+    ov.toggle = UI.Text(ov, 12, C.dim or C.text)
+    ov.toggle:SetPoint("TOPRIGHT", -10, -5)
+end
+local GREEN, GOLD, YELLOW, GREY = "|cff33dd33", "|cffe8b04a", "|cffffd100", "|cff9d9d9d"
+local function Titles(list, d, max)
+    local t = {}
+    for k = 1, math.min(#list, max) do t[#t + 1] = ns.QuestTitle(list[k], d) or "?" end
+    local s = table.concat(t, ", ")
+    if #list > max then s = s .. (" %s+%d|r"):format(GREY, #list - max) end
+    return s
+end
+-- The overview lives in the guide now, on its Overview tab
+local ovTop = 102
+function IP.OverviewHide() if ov then ov:Hide() end end
+function IP.OverviewInGuide(guide, top)
+    ovTop = top or ovTop
+    IP.OverviewUpdate()
+    return ov and ov:IsShown() and ov:GetHeight() or 0
+end
+-- a short status for the tab: "1 ready", "2 hand-ins"
+function IP.OverviewShort()
+    local ready, hands = 0, #ns.Planner.LooseHandIns()
+    for _, e in ipairs(ns.Planner.Overview()) do
+        if not e.unchosen then
+            if e.state == "ready" then ready = ready + 1 end
+            hands = hands + (e.state == "handin" and e.hand or 0)
+        end
+    end
+    local t = {}
+    if ready > 0 then t[#t + 1] = ("|cff33dd33%d ready|r"):format(ready) end
+    if hands > 0 then t[#t + 1] = ("|cffe8b04a%d hand-in%s|r"):format(hands, hands == 1 and "" or "s") end
+    return table.concat(t, " ")
+end
+function IP.OverviewUpdate()
+    local guide = DungeonReadyGuide
+    if not guide then return end
+    if not ov then BuildOverview(guide) end
+    -- (only on the Overview tab, inside the guide)
+    if ns.cdb.guideTab ~= "over" or ns.cdb.collapsed or not guide:IsShown() then ov:Hide() return end
+    ov:ClearAllPoints()
+    ov:SetPoint("TOPLEFT", guide, "TOPLEFT", 6, -ovTop)
+    ov:SetPoint("TOPRIGHT", guide, "TOPRIGHT", -6, -ovTop)
+    ov.toggle:SetText("")
+    local list = ns.Planner.Overview()
+    local loose = ns.Planner.LooseHandIns()
+    local chosen = 0
+    for _, e in ipairs(list) do if not e.unchosen then chosen = chosen + 1 end end
+
+    local ready, hands = 0, #loose
+    for _, e in ipairs(list) do
+        if e.state == "ready" then ready = ready + 1 end
+        hands = hands + (e.state == "handin" and e.hand or 0)
+    end
+    local W = guide:GetWidth() - 20
+    ov.line:SetText(("Your dungeons: %d of %d ready%s"):format(ready, chosen,
+        hands > 0 and (" · %d hand-in%s"):format(hands, hands == 1 and "" or "s") or ""))
+    ov.toggle:SetText(ns.cdb.overviewOpen and "-" or "+")
+    for _, r in ipairs(ovRows) do r:Hide() end
+    local y, i = -22, 0
+    do
+        -- cols: { a, b, c } numbers in the columns; right: one text instead
+        local function Row(left, cols, right, opts)
+            i = i + 1
+            local r = OvRow(i)
+            opts = opts or {}
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 10 + (opts.indent or 0), y)
+            r:SetWidth(W - (opts.indent or 0))
+            for k = 1, 3 do r.c[k]:SetText(cols and cols[4 - k] or ""); r.c[k]:SetShown(cols ~= nil) end
+            r.right:SetWidth(0); r.right:SetText(right or "")
+            local rw = 1
+            if cols then rw = COL[3] + 4
+            elseif right and right ~= "" then
+                local sw = r.right:GetStringWidth()
+                rw = math.min((type(sw) == "number" and sw or 0) + 2, W * 0.5)
+                r.right:SetWidth(rw)
+            end
+            r.right:SetShown(not cols)
+            r.left:ClearAllPoints()
+            r.left:SetPoint("LEFT", 2, 0)
+            r.left:SetPoint("RIGHT", r, "RIGHT", -(rw + 8), 0)
+            r.left:SetText(left)
+            r.run, r.open, r.choose, r.tip = opts.run, opts.open, opts.choose, opts.tip
+            r:Show()
+            y = y - 15
+        end
+        ns.cdb.ovOpenD = ns.cdb.ovOpenD or {}
+        -- (the dungeon you are working on now is open from the start)
+        local cur = ns.Planner.Current and ns.Planner.Current()
+        local curD = cur and cur.dungeon
+        local WHAT = {
+            log = GREY .. "in your log|r", inside = GREY .. "you get it inside|r",
+        }
+        for _, e in ipairs(list) do
+            if not e.unchosen then
+                local d = e.d
+                local open = ns.cdb.ovOpenD[d.key]
+                if open == nil then open = (d == curD) end
+                local ql = ns.Planner.QuestList(d)
+                local get, inside, log, lvl, after, firstGet = 0, 0, 0, 0, 0, nil
+                for _, x in ipairs(ql) do
+                    if x.what == "get" then get = get + 1; firstGet = firstGet or x
+                    elseif x.what == "inside" then inside = inside + 1
+                    elseif x.what == "log" then log = log + 1
+                    elseif x.what == "level" then lvl = lvl + 1
+                    elseif x.what == "after" then after = after + 1 end
+                end
+                local begun, leftIn = ns.Planner.RunBegun(d)
+                -- one status in words, and a line under it
+                local status, sub
+                local inNow = ns.Planner.CurrentInstance and ns.Planner.CurrentInstance() == d
+                local leftHere = 0
+                if inNow then
+                    for _, n in ipairs(ns.Planner.route or {}) do
+                        if n.dungeon == d and n.inside and not ns.Planner.EntryDone(n) then leftHere = leftHere + 1 end
+                    end
+                end
+                if inNow then
+                    status = GOLD .. "in the run|r"
+                    sub = leftHere > 0 and ("%d step%s left in here."):format(leftHere, leftHere == 1 and "" or "s") or "Nothing left in here."
+                elseif e.state == "waitlevel" then
+                    status = ("%swaits for level %d|r"):format(YELLOW, e.level or 0)
+                    sub = ("%d quest%s open%s then."):format(lvl, lvl == 1 and "" or "s", lvl == 1 and "s" or "")
+                elseif get > 0 then
+                    status = ("%s%d still to get first|r"):format(YELLOW, get)
+                    sub = ("Next: %s%s"):format(ns.QuestTitle(firstGet.q, d) or "?", firstGet.zone and (" (" .. firstGet.zone .. ")") or "")
+                elseif begun then
+                    status = GOLD .. "go back in|r"
+                    sub = ("You left before the end - %d step%s left inside."):format(leftIn, leftIn == 1 and "" or "s")
+                elseif log + inside > 0 then
+                    status = ns.cdb.runNow == d.key and (GREEN .. "running now|r") or (GREEN .. "ready to go in|r")
+                    sub = "You have all you can get before the run." .. (inside > 0 and (" %d more come inside."):format(inside) or "")
+                elseif after > 0 then
+                    status = ("%s%d to hand in|r"):format(GOLD, after)
+                    sub = "The run is done - hand them in."
+                elseif lvl > 0 then
+                    status = GREY .. "later|r"
+                    sub = ("%d quest%s open at a higher level."):format(lvl, lvl == 1 and "" or "s")
+                else
+                    status = GREY .. "nothing to do now|r"
+                end
+                if lvl > 0 and e.state ~= "waitlevel" and sub then sub = sub .. (" %d later (level)."):format(lvl) end
+                Row((open and "- " or "+ ") .. d.name, nil, status, { open = d.key })
+                if sub then Row(GREY .. sub .. "|r", nil, nil, { indent = 12 }) end
+                if open then
+                    for _, x in ipairs(ql) do
+                        local right
+                        if x.what == "get" then right = YELLOW .. "still to get" .. (x.zone and (" - " .. x.zone) or "") .. "|r"
+                        elseif x.what == "level" then right = ("%sopens at level %d|r"):format(YELLOW, x.level)
+                        elseif x.what == "after" then right = GOLD .. "hand in" .. (x.zone and (" - " .. x.zone) or "") .. "|r"
+                        else right = WHAT[x.what] end
+                        local mark = (x.what == "log") and (GREEN .. "+|r ") or "  "
+                        Row(mark .. (ns.QuestTitle(x.q, d) or "?"), nil, right, { indent = 12 })
+                    end
+                    if (e.state == "ready" or e.state == "waitlevel" or begun) and not d.extra and ns.cdb.runNow ~= d.key then
+                        Row(GOLD .. "> Go in now|r" .. (e.state == "waitlevel" and (GREY .. " (leaves the later ones out)|r") or ""), nil, nil,
+                            { indent = 12, run = d })
+                    end
+                end
+                y = y - 3
+            end
+        end
+        -- dungeons you did not choose, with quests in your log that are
+        -- still to be done inside (click: choose it)
+        local first = true
+        for _, e in ipairs(list) do
+            if e.unchosen then
+                if first then y = y - 4; Row(GREY .. "Not chosen - with quests for inside in your log:|r", nil, ""); first = false end
+                local side = ns.cdb.sideTrip and ns.cdb.sideTrip.key == e.d.key
+                Row("  " .. e.d.name .. (side and (" " .. GOLD .. "(side trip now)|r") or ""), nil,
+                    ("%s%d - click to choose it|r"):format(GREY, e.inLog), { choose = e.d })
+            end
+        end
+        if #loose > 0 then
+            y = y - 4
+            Row(GOLD .. "Hand-ins left|r", nil, "")
+            local lvl = UnitLevel("player") or 1
+            for _, n in ipairs(loose) do
+                local g = ns.Planner.GreyAt(n.quest)
+                local grey = g and (lvl >= g and (" " .. GREY .. "(grey)|r") or (g - lvl <= 2 and (" " .. YELLOW .. "(grey at %d)|r"):format(g) or "")) or ""
+                local zone = n.insideOnly and (YELLOW .. "inside - choose it|r") or (n._pos and ns.Geo.ZoneName(n._pos.map) or "")
+                Row("  " .. (ns.QuestTitle(n.quest, n.dungeon) or "?") .. grey, nil, zone)
+            end
+        end
+    end
+    ov:SetHeight(-y + 6)
+    ov:Show()
+    -- (the guide grows with it)
+    local h = ovTop + ov:GetHeight() + 10
+    if math.abs((guide:GetHeight() or 0) - h) > 1 then guide:SetHeight(h) end
 end
 
 -- when the trip changes (a dungeon picked): look again

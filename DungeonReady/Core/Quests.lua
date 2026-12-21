@@ -155,6 +155,16 @@ function Q:Init()
     ns:On("QUEST_ACCEPTED", function(a, b)
         local q = (type(b) == "number" and b > 0) and b or a
         if type(q) == "number" then acceptedAt[q] = GetTime(); if ns.waitQuests and ns.waitQuests[q] then WaitTick() end end
+        -- (a quest well above your level, picked up on the way: say why the
+        -- guide goes on without it)
+        if type(q) == "number" and ns.Planner and ns.Planner.route then
+            for _, n in ipairs(ns.Planner.route) do
+                if n.quest == q and n.type == "accept" and n._earlyAccept then
+                    ns.Print("%s: picked up for later - the guide brings it back at level %d.", ns.QuestTitle(q, n.dungeon), n._earlyAccept)
+                    break
+                end
+            end
+        end
     end)
     ns:On("CHAT_MSG_MONSTER_SAY", function(text, who)
         pcall(function()
@@ -165,7 +175,21 @@ function Q:Init()
             ns.RequestUpdate(0)
         end)
     end)
-    ns:On("PLAYER_LEVEL_UP", function() ns.RequestUpdate(0.5) end)
+    ns:On("PLAYER_LEVEL_UP", function(newLevel)
+        ns.RequestUpdate(0.5)
+        -- (quests that waited for this level: say they are back)
+        local back = {}
+        for _, w in ipairs(ns.Planner and ns.Planner.warnings or {}) do
+            local t = ns.QuestTitle(w.quest, w.dungeon)
+            if w.early and type(newLevel) == "number" and w.level and w.level <= newLevel and not back[t] then
+                back[t] = true; back[#back + 1] = t
+            end
+        end
+        if #back > 0 then
+            ns.Print("Level %d: back in the plan - %s%s.", newLevel, table.concat(back, ", ", 1, math.min(#back, 4)),
+                #back > 4 and (" and %d more"):format(#back - 4) or "")
+        end
+    end)
 end
 
 local function Flagged(q)
@@ -199,20 +223,37 @@ Q.Norm = Norm
 
 -- the dungeon (or extra) a quest belongs to, by ID or title
 local ownerByTitle
-function Q.Owner(id, title)
+-- every dungeon (or extra) a quest is part of: some are in more than one
+-- (The God Hakkar: the Sunken Temple and Lower Blackrock Spire)
+function Q.Owners(id, title)
     if not ownerByTitle then
         ownerByTitle = {}
-        for _, d in pairs(ns.dungeons) do
+        local function Add(k, d)
+            local l = ownerByTitle[k]
+            if not l then l = {}; ownerByTitle[k] = l end
+            for _, x in ipairs(l) do if x == d then return end end
+            l[#l + 1] = d
+        end
+        for _, d in ipairs(ns.DUNGEON_LIST) do
             for _, s in ipairs(d.steps) do
                 if s.quest and s.quest > 0 then
-                    ownerByTitle[s.quest] = ownerByTitle[s.quest] or d
+                    Add(s.quest, d)
                     local n = Norm(ns.QuestTitle(s.quest, d))
-                    if n then ownerByTitle[n] = ownerByTitle[n] or d end
+                    if n then Add(n, d) end
                 end
             end
         end
     end
-    return (id and ownerByTitle[id]) or (title and ownerByTitle[Norm(title) or false])
+    return (id and ownerByTitle[id]) or (title and ownerByTitle[Norm(title) or false]) or {}
+end
+
+-- the one to name: one you chose (or your side trip) first, else the first
+function Q.Owner(id, title)
+    local list = Q.Owners(id, title)
+    for _, d in ipairs(list) do
+        if ns.cdb.selected[d.key] or (ns.cdb.sideTrip and ns.cdb.sideTrip.key == d.key) then return d end
+    end
+    return list[1]
 end
 
 -- drop a quest from your log (as "Abandon" in the quest log)

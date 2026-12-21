@@ -126,6 +126,12 @@ local function Analyse(d)
     local lastOfQuest, inside = {}, {}
     local gateOfQuest, openDos = {}, {}
     local prevStep
+    -- (the hand-ins first: a quest can come before the quest it needs in
+    -- the list - Return of the Ring before Grime-Encrusted Ring)
+    d._turnin = {}
+    for _, s in ipairs(d.steps) do
+        if s.type == "turnin" and s.quest and ns.StepVisible(s) then d._turnin[s.quest] = s end
+    end
     for _, s in ipairs(d.steps) do
       if not ns.StepVisible(s) then
         -- the other faction's / class's step: never part of this character's plan
@@ -286,7 +292,64 @@ local function RunLock(q, d)
 end
 P.RunLock = RunLock
 
--- locked quests: { [quest] = requiredLevel or { run = dungeon } }
+-- a quest well above your level (more than EARLY levels): picked up only
+-- on the way, the rest waits till then. So do the quests of a dungeon you
+-- are not near the level of yet (BRD at 49). A hand-in of a quest that is
+-- complete never waits.
+local EARLY = 3
+P.EARLY = EARLY
+-- elites out in the world: they wait till the quest's own level
+ns.ELITE_WORLD = ns.ELITE_WORLD or { [4262] = true, [3906] = true, [4182] = true }
+function P.EarlyLock(q, d, level)
+    if P.CurrentInstance and P.CurrentInstance() == d then return end
+    local st = Q.State(q, d)
+    if st == 2 then return end
+    local at, outside
+    local ql = Q.QuestLevel(q)
+    -- (an elite out in the world - Overmaster Pyron: not before its level,
+    -- and with a group)
+    local margin = (ns.ELITE_WORLD and ns.ELITE_WORLD[q]) and 0 or EARLY
+    -- (a quest picked up inside the dungeon - a drop, Essence of Eranikus:
+    -- you get it on the run, with the group)
+    local startsInside = false
+    for _, s in ipairs(d.steps) do
+        if s.quest == q and s.type == "accept" then startsInside = s.inside and true or false break end
+    end
+    if ql and ql > level + margin and not startsInside then
+        at = ql - margin
+        for _, s in ipairs(d.steps) do
+            if s.quest == q and s.type == "do" and not s.inside then outside = true break end
+        end
+    end
+    if d.minLevel and not d.extra and d.mainQuests and d.mainQuests[q] and level < d.minLevel - 1 then
+        at, outside = math.max(at or 0, d.minLevel - 1), true
+    end
+    if not at then return end
+    -- (in your log, with nothing to do out in the world: inside, the
+    -- group helps)
+    if st == 1 and not outside then return end
+    -- (picked up on the way only when you can: what comes before it done -
+    -- not The True Masters before Dragonkin Menace is handed in)
+    local can = st == 0
+    if can then
+        for _, pre in ipairs(Q.Prereqs(q) or {}) do
+            if not Q.IsCompleted(pre) then can = false break end
+        end
+    end
+    if can then
+        for _, s in ipairs(d.steps) do
+            if s.quest == q and s.type == "accept" then
+                for _, dep in ipairs(s.deps or {}) do
+                    if dep.quest ~= q and not Q.StepDone(dep) then can = false break end
+                end
+            end
+        end
+    end
+    return { early = at, accept = can }
+end
+
+-- locked quests: { [quest] = requiredLevel or { run = dungeon } or
+-- { early = level, accept = picked up on the way } }
 -- (with the quests that need them)
 local function LockedQuests(d, level)
     local locked = {}
@@ -294,7 +357,7 @@ local function LockedQuests(d, level)
         if ns.StepVisible(s) and s.quest and s.quest > 0 and s.type == "accept" and not locked[s.quest] then
             local req = Q.RequiredLevel(s.quest)
             if req and req > level and Q.State(s.quest, d) == 0 then locked[s.quest] = req
-            else locked[s.quest] = RunLock(s.quest, d) end
+            else locked[s.quest] = RunLock(s.quest, d) or P.EarlyLock(s.quest, d, level) end
         end
     end
     -- everything that depends on a locked quest is locked too
@@ -305,7 +368,10 @@ local function LockedQuests(d, level)
             if not locked[s.quest] and ns.StepVisible(s) then
                 for _, dep in ipairs(s.deps or {}) do
                     if dep.quest ~= s.quest and locked[dep.quest] and Q.State(s.quest, d) == 0 then
-                        locked[s.quest] = locked[dep.quest]
+                        local l = locked[dep.quest]
+                        -- (after an early quest: not even picked up yet)
+                        if type(l) == "table" and l.early then l = { early = l.early } end
+                        locked[s.quest] = l
                         changed = true
                         break
                     end
@@ -422,13 +488,50 @@ function P.WingLater(n)
     return n.wing == other
 end
 
+-- the level at which a quest turns grey (little XP): the classic rule
+function P.GreyAt(q)
+    local lv = ns.QUEST_LEVELS and ns.QUEST_LEVELS[q]
+    local ql = type(lv) == "table" and lv[1] or lv
+    if not ql then return end
+    for L = 1, 70 do
+        local diff = L <= 5 and 5 or (L <= 39 and (math.floor(L / 10) + 5)) or (L <= 59 and (math.floor(L / 5) + 1)) or 9
+        if ql <= L - diff then return L end
+    end
+end
+
+-- quests of dungeons you have not chosen (or that are done) that are
+-- complete in your log: their hand-ins are planned anyway
+P.loose = {}
 local function Active(s, locked)
     if not ns.StepVisible(s) or Excluded(s) then return false end
+    if P.loose[s.dungeon] and not ns.cdb.selected[s.dungeon.key] then
+        -- (not one inside the dungeon: you did not choose to run it - Into the
+        -- Depths at the altar in the Sunken Temple sent you in)
+        return s.type == "turnin" and not s.inside and not s.cave and Q.State(s.quest, s.dungeon) == 2
+    end
     if GoalSkip(s) then return false end
     -- (left for later, your choice: "on to Moonglade")
     if ns.cdb.later and ns.cdb.later[s.quest] then return false end
     if Dropped(s.quest, s.dungeon) then return false end
-    if locked[s.quest] then return false end
+    -- (a hand-in of a quest in your log that is not complete, with nothing
+    -- left in the plan that would complete it: it cannot be handed in -
+    -- The God Hakkar before the egg is filled. Not planned.)
+    if s.type == "turnin" and s.quest and s.quest > 0 and s.dungeon and Q.State(s.quest, s.dungeon) == 1 then
+        local open = false
+        for _, o in ipairs(s.dungeon.steps) do
+            if o.quest == s.quest and o.type ~= "accept" and o.type ~= "turnin" and ns.StepVisible(o) and not Q.StepDone(o) then open = true break end
+        end
+        if not open then s._incomplete = true return false end
+    end
+    s._incomplete = nil
+    local l = locked[s.quest]
+    if l then
+        -- (early: picked up on the way - see P.EarlyOnTheWay)
+        if type(l) == "table" and l.early and l.accept and s.type == "accept" and not s.inside then s._earlyAccept = l.early
+        else return false end
+    else
+        s._earlyAccept = nil
+    end
     if Optional(s) and Q.State(s.quest, s.dungeon) == 0 and ns.cdb.manual[s.uid] == nil then return false end
     return true
 end
@@ -489,17 +592,25 @@ function P.Assess(d)
         if locked[q] and isMain then
             local l = locked[q]
             a.locks[#a.locks + 1] = { quest = q, title = ns.QuestTitle(q, d),
-                level = type(l) == "number" and l or nil, run = type(l) == "table" and l.run or nil }
+                level = type(l) == "number" and l or (type(l) == "table" and l.early) or nil,
+                early = type(l) == "table" and l.early and true or nil, run = type(l) == "table" and l.run or nil }
         end
     end
     table.sort(a.locks, function(x, y) return (x.level or 999) < (y.level or 999) end)
+    -- (a quest of it in your log not handed in yet - a side quest too,
+    -- Shadowshard Fragments: the dungeon is not done before that)
+    a.handIns = 0
     for _, s in ipairs(d.steps) do
-        if Active(s, locked) and not Q.StepDone(s) then a.steps = a.steps + 1 end
+        if Active(s, locked) and not Q.StepDone(s) then
+            a.steps = a.steps + 1
+            if s.type == "turnin" and Q.State(s.quest, d) >= 1 then a.handIns = a.handIns + 1 end
+        end
     end
     a.available = a.main - a.mainDone - #a.locks
 
     local minL, maxL = d.minLevel or 1, d.maxLevel or 60
-    if a.main > 0 and a.mainDone == a.main then a.status = "done"
+    if a.main > 0 and a.mainDone == a.main and a.handIns == 0 then a.status = "done"
+    elseif a.main > 0 and a.mainDone == a.main then a.status = "ready" -- (only hand-ins left)
     elseif level > maxL + 2 then a.status = "high"
     elseif level < minL - (ns.db.levelsAbove or 3) or (a.available <= 0 and #a.locks > 0) then a.status = "later"
     elseif #a.locks > 0 or level < minL then a.status = "almost"
@@ -640,12 +751,36 @@ local function BuildRoute(dungeons, level)
                 warned[s.quest] = true
                 local l = locked[s.quest]
                 warnings[#warnings + 1] = { dungeon = d, quest = s.quest,
-                    level = type(l) == "number" and l or nil, run = type(l) == "table" and l.run or nil }
+                    level = type(l) == "number" and l or (type(l) == "table" and l.early) or nil,
+                    early = type(l) == "table" and l.early and true or nil, run = type(l) == "table" and l.run or nil }
             end
+        end
+        -- pre-quests that open at a level you do not have yet (needs level
+        -- 50, or well above you): the run waits for them - going in now
+        -- leaves a hole. "Run it now" (ns.cdb.runNow) goes in anyway.
+        d._waitLevel, d._waitCount = nil, 0
+        if not d.extra and ns.cdb.runNow ~= d.key and P.CurrentInstance() ~= d then
+            local seenQ = {}
+            for _, s in ipairs(d.steps) do
+                local l = s.quest and locked[s.quest]
+                local at = (type(l) == "number" and l) or (type(l) == "table" and l.early) or nil
+                if at and s.type == "accept" and not s.inside and not seenQ[s.quest] and ns.StepVisible(s)
+                    and d.mainQuests and d.mainQuests[s.quest] and not Excluded(s) and not Optional(s) and not Dropped(s.quest, d) then
+                    -- (only quests with something to do in there)
+                    local inside = false
+                    for _, o in ipairs(d.steps) do if o.quest == s.quest and o.inside then inside = true break end end
+                    if inside then
+                        seenQ[s.quest] = true
+                        d._waitCount = d._waitCount + 1
+                        if not d._waitLevel or at < d._waitLevel then d._waitLevel = at end
+                    end
+                end
+            end
+            if d._waitCount == 0 then d._waitLevel = nil end
         end
         local nth = {}
         for _, s in ipairs(d.steps) do
-            if Active(s, locked) then
+            if Active(s, locked) and not (d._waitLevel and s.inside) then
                 -- the same quest step in two chosen dungeons: keep the first
                 -- (a quest can have several objectives: count them)
                 local base = s.type .. ":" .. (s.quest or 0) .. ":"
@@ -790,6 +925,21 @@ local function BuildRoute(dungeons, level)
             end
         end
     end
+    -- a step that is best done after another one of another quest, maybe of
+    -- another dungeon (Sharpbeak after the Ancient Egg, same trip)
+    for _, n in ipairs(nodes) do
+        -- (one, or a list: { { quest, type }, ... })
+        local list = n.afterStep and (n.afterStep.quest and { n.afterStep } or n.afterStep) or {}
+        for _, a in ipairs(list) do
+            for _, m in ipairs(nodes) do
+                if m ~= n and m.quest == a.quest and m.type == a.type and (not a.objective or m.objective == a.objective)
+                    and not DependsOn(m, n) then
+                    n._extra = n._extra or {}
+                    table.insert(n._extra, m)
+                end
+            end
+        end
+    end
     -- hand-ins after a dungeon, in the order the data gives (ns.AFTER_ORDER)
     -- (also when the run is over: no entrance left in the plan)
     local withSteps = {}
@@ -889,6 +1039,8 @@ local function BuildRoute(dungeons, level)
                 if not scheduled[n] and not n.inside and Ready(n) and (not stay or n._near == stay or (n.type == "enter" and n.dungeon == stay)) then
                     local cost = n._pos and T.Estimate(cur, n._pos) or 0
                     if n.type == "enter" then cost = cost + 30 end -- finish nearby errands first
+                    -- (a hand-in that turns grey soon: sooner)
+                    if n.type == "turnin" and n._greySoon then cost = cost * 0.5 end
                     cost = cost + (n.index or 0) * 0.001
                     if not bestCost or cost < bestCost then best, bestCost = n, cost end
                 end
@@ -923,8 +1075,34 @@ local function BuildRoute(dungeons, level)
     end
     table.sort(warnings, function(a, b) return (a.level or 999) < (b.level or 999) end)
     route = P.Improve(route, here, canon, inSet, flights)
+    route = P.EarlyOnTheWay(route, here, canon)
     route = P.HereFirst(route, here, canon, inSet)
+    route = P.BeforeHearth(route, here, canon, inSet)
+    route = P.HandInFirst(route, here, canon, inSet)
+    route = P.LoneStopNow(route, here, canon, inSet)
     route = P.CaveFirst(route, here)
+    route = P.RunNowFirst(route)
+    route = P.Guard(route)
+    P.MarkAlsoHere(route)
+    -- (a quest in your log we cannot help complete: in "Locked for now", so
+    -- it does not just vanish)
+    local inc = {}
+    for _, d in ipairs(dungeons) do
+        for _, st in ipairs(d.steps) do
+            if st._incomplete and st.type == "turnin" and not inc[st.quest] then
+                inc[st.quest] = true
+                warnings[#warnings + 1] = { dungeon = d, quest = st.quest, incomplete = true }
+            end
+        end
+    end
+    -- (what the guard took out: in "Locked for now", after the quest it needs)
+    local seen = {}
+    for _, n in ipairs(P.guardDropped) do
+        if n.type == "accept" and n._guardPre and not seen[n.quest] then
+            seen[n.quest] = true
+            warnings[#warnings + 1] = { dungeon = n.dungeon, quest = n.quest, after = n._guardPre }
+        end
+    end
     return route, warnings, doneBefore
 end
 
@@ -985,8 +1163,409 @@ function P.CaveFirst(route, here)
     return route
 end
 
-function P.HereFirst(route, here, canon, inSet)
+-- "Run it now" (a dungeon ready to run): the way in and the run first,
+-- the rest of the trip after
+function P.RunNowFirst(route)
+    local key = ns.cdb.runNow
+    local d = key and ns.dungeons[key]
+    if not d then return route end
+    local enter
+    for _, n in ipairs(route) do if n.type == "enter" and n.dungeon == d then enter = n break end end
+    if not enter then ns.cdb.runNow = nil return route end
+    local front, rest, inRun = {}, {}, false
+    -- (what is left for it outside: the caves of Maraudon)
+    for _, n in ipairs(route) do
+        if n.dungeon == d and n.cave and not n.inside then front[#front + 1] = n end
+    end
+    local moved = {}
+    for _, n in ipairs(front) do moved[n] = true end
+    for _, n in ipairs(route) do
+        if n == enter then inRun = true; front[#front + 1] = n; moved[n] = true
+        elseif inRun and n.inside and n.dungeon == d then front[#front + 1] = n; moved[n] = true
+        else inRun = false end
+    end
+    for _, n in ipairs(route) do if not moved[n] then rest[#rest + 1] = n end end
+    for _, n in ipairs(rest) do front[#front + 1] = n end
+    return front
+end
+
+-- where each chosen dungeon stands: ready to run (everything for it out in
+-- the world is done), pre-quests left, locked, or only hand-ins left
+function P.RunStatus()
+    local out = {}
+    local level = UnitLevel("player") or 1
+    for _, d in ipairs(P.Selected()) do
+        local enter, pre, hand = nil, 0, 0
+        for _, n in ipairs(P.route or {}) do
+            if n.dungeon == d and not P.EntryDone(n) then
+                if n.type == "enter" and not enter then enter = n
+                elseif not n.inside and not n.cave and n.phase == BEFORE then pre = pre + 1
+                elseif n.type == "turnin" and not n.inside then hand = hand + 1 end
+            end
+        end
+        local a = P.Assess(d)
+        local st
+        if d._waitLevel and pre == 0 then st = "waitlevel"
+        elseif enter and pre == 0 then st = "ready"
+        elseif enter then st = "pre"
+        elseif hand > 0 then st = "handin"
+        elseif #a.locks > 0 then st = "locked"
+        else st = "pre" end
+        local low
+        for _, lk in ipairs(a.locks) do if lk.level and (not low or lk.level < low) then low = lk.level end end
+        out[#out + 1] = { d = d, state = st, pre = pre, hand = hand, level = d._waitLevel or low, enter = enter, wait = d._waitCount }
+    end
+    return out
+end
+
+-- The overview, one entry per dungeon: what is left to pick up before the
+-- run, what you do inside, how many runs, and what waits for a level.
+-- Chosen dungeons first, then the ones you did not choose that have quests
+-- in your log ({ unchosen = true }).
+function P.Overview()
+    local out = {}
+    local level = UnitLevel("player") or 1
+    for _, r in ipairs(P.RunStatus()) do
+        local d = r.d
+        local e = { d = d, state = r.state, level = r.level, wait = r.wait, hand = r.hand, pick = {}, run1 = {}, run2 = {}, later = {} }
+        local seenP, seen1, seen2 = {}, {}, {}
+        local runNo, maxRun = 1, 0
+        for _, n in ipairs(P.route or {}) do
+            if n.dungeon == d and not P.EntryDone(n) then
+                if n.type == "enter" then
+                    runNo = n.run or 1
+                    if runNo > maxRun then maxRun = runNo end
+                elseif n.inside and n.quest and n.quest > 0 then
+                    local t, seenR = (runNo >= 2) and e.run2 or e.run1, (runNo >= 2) and seen2 or seen1
+                    if not seenR[n.quest] then seenR[n.quest] = true; t[#t + 1] = n.quest end
+                elseif not n.inside and not n.cave and n.phase == BEFORE and n.quest and n.quest > 0 and not seenP[n.quest] then
+                    seenP[n.quest] = true; e.pick[#e.pick + 1] = n.quest
+                end
+            end
+        end
+        -- (quests for inside that open at a higher level: a run then)
+        local seenL = {}
+        for _, w in ipairs(P.warnings or {}) do
+            if w.dungeon == d and w.level and not seenL[w.quest] then
+                local inside = false
+                for _, s in ipairs(d.steps) do if s.quest == w.quest and s.inside then inside = true break end end
+                if inside then seenL[w.quest] = true; e.later[#e.later + 1] = { quest = w.quest, level = w.level } end
+            end
+        end
+        table.sort(e.later, function(a, b) return a.level < b.level end)
+        e.runs = math.max(maxRun, (#e.run1 > 0 or #e.run2 > 0) and 1 or 0) + (#e.later > 0 and 1 or 0)
+        e.forRun = #e.run1 + #e.run2
+        -- (of those, already in your log)
+        e.inLog = 0
+        for _, list in ipairs({ e.run1, e.run2 }) do
+            for _, q in ipairs(list) do
+                local st = Q.State(q, d)
+                if st == 1 or st == 2 then e.inLog = e.inLog + 1 end
+            end
+        end
+        out[#out + 1] = e
+    end
+    -- dungeons you did not choose, with quests of theirs in your log
+    for _, d in ipairs(ns.DUNGEON_LIST) do
+        if not d.extra and not ns.cdb.selected[d.key] then
+            -- (only quests with something left to do inside: a follow-up
+            -- after the run - Krol'dok - is no reason to choose it)
+            local n, seen = 0, {}
+            for _, s in ipairs(d.steps) do
+                if s.quest and s.quest > 0 and s.inside and not seen[s.quest] and ns.StepVisible(s) and not Q.StepDone(s) then
+                    local st = Q.State(s.quest, d)
+                    if st == 1 or st == 2 then seen[s.quest] = true; n = n + 1 end
+                end
+            end
+            if n > 0 then out[#out + 1] = { d = d, unchosen = true, inLog = n } end
+        end
+    end
+    return out
+end
+
+-- A run begun and not finished (left before the end): some steps inside
+-- are done, some are not - go back in and go on where you stopped
+function P.RunBegun(d)
+    -- (inside now: not "left before the end")
+    if P.CurrentInstance and P.CurrentInstance() == d then return false, 0 end
+    local done, left = 0, 0
+    for _, s in ipairs(d.steps) do
+        if s.inside and s.quest and s.quest > 0 and ns.StepVisible(s) and not Excluded(s) and not Optional(s) and not Dropped(s.quest, d) then
+            local st = Q.State(s.quest, d)
+            if st ~= 3 then
+                if Q.StepDone(s) then done = done + 1 else left = left + 1 end
+            end
+        end
+    end
+    return done > 0 and left > 0, left
+end
+
+-- Inside, at the end of the run: what is left in there are only hand-ins
+-- and quests to take (no boss, nothing to kill) - say so before you leave,
+-- after that it takes a new run (Mason Connery: The Man in the Iron Chains)
+function P.LeaveCheck()
+    local d = P.CurrentInstance and P.CurrentInstance()
+    if not d then return end
+    local left, other = {}, false
+    for _, n in ipairs(P.route or {}) do
+        if n.dungeon == d and n.inside and not P.EntryDone(n) then
+            if n.type == "turnin" or n.type == "accept" then left[#left + 1] = n
+            else other = true end
+        end
+    end
+    if other or #left == 0 then return end
+    return d, left
+end
+
+-- Every quest of a chosen dungeon, in words, for the overview:
+--   { q, what = "log" | "get" | "inside" | "level" | "after", zone, level }
+-- "after" (handed in out in the world after the run) only once nothing is
+-- left inside.
+function P.QuestList(d)
+    local out, seen = {}, {}
+    local nodes = {}
+    for _, n in ipairs(P.route or {}) do
+        if n.dungeon == d and n.quest and n.quest > 0 and not P.EntryDone(n) then
+            nodes[n.quest] = nodes[n.quest] or {}
+            table.insert(nodes[n.quest], n)
+        end
+    end
+    local lockLevel = {}
+    for _, w in ipairs(P.warnings or {}) do
+        if w.dungeon == d and w.level then lockLevel[w.quest] = w.level end
+    end
+    local anyInside = false
+    for _, list in pairs(nodes) do for _, n in ipairs(list) do if n.inside then anyInside = true end end end
+    for _, s in ipairs(d.steps) do
+        local q = s.quest
+        if q and q > 0 and not seen[q] and ns.StepVisible(s) and not Excluded(s) and not Optional(s) and not Dropped(q, d) then
+            seen[q] = true
+            local st = Q.State(q, d)
+            if st ~= 3 then
+                local e = { q = q }
+                local before, inside, after
+                for _, n in ipairs(nodes[q] or {}) do
+                    if n.inside then inside = true
+                    elseif n.phase == BEFORE then before = before or n
+                    else after = after or n end
+                end
+                if lockLevel[q] then e.what, e.level = "level", lockLevel[q]
+                elseif before then
+                    e.what = "get"
+                    local p = before._pos or (before.map and G.Pos(before))
+                    e.zone = p and G.ZoneName(G.ZoneAt(p) or p.map)
+                elseif inside then e.what = (st == 1 or st == 2) and "log" or "inside"
+                elseif after then
+                    if not anyInside then
+                        e.what = "after"
+                        local p = after._pos or (after.map and G.Pos(after))
+                        e.zone = p and G.ZoneName(G.ZoneAt(p) or p.map)
+                    end
+                end
+                if e.what then out[#out + 1] = e end
+            end
+        end
+    end
+    return out
+end
+
+-- hand-ins from dungeons that are done or not chosen (quests complete in the log)
+function P.LooseHandIns()
+    local out = {}
+    for _, n in ipairs(P.route or {}) do
+        if n.type == "turnin" and n.dungeon and P.loose[n.dungeon] and not ns.cdb.selected[n.dungeon.key] and not P.EntryDone(n) then
+            out[#out + 1] = n
+        end
+    end
+    -- (and those inside a dungeon you did not choose: not in the trip, but
+    -- not forgotten - "inside: choose it to run it")
+    local seen = {}
+    for _, n in ipairs(out) do seen[n.quest] = true end
+    for d in pairs(P.loose or {}) do
+        if not ns.cdb.selected[d.key] then
+            for _, s in ipairs(d.steps) do
+                if s.type == "turnin" and (s.inside or s.cave) and s.quest and not seen[s.quest]
+                    and ns.StepVisible(s) and Q.State(s.quest, d) == 2 then
+                    seen[s.quest] = true
+                    out[#out + 1] = setmetatable({ insideOnly = true }, { __index = s })
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- The last check, whatever the rules before it did: never a quest to
+-- pick up before the quest it needs is handed in (earlier in the trip, or
+-- done) - the NPC cannot give it to you. Such a stop (and the rest of
+-- that quest) is taken out; P.guardDropped tells the tests (and /dr why).
+function P.Guard(route)
+    P.guardDropped = {}
+    local turnedIn, gone, out = {}, {}, {}
+    local function Chosen(d)
+        return d and (ns.cdb.selected[d.key] or (ns.cdb.sideTrip and ns.cdb.sideTrip.key == d.key)
+            or ns.cdb.runNow == d.key or (P.CurrentInstance and P.CurrentInstance() == d))
+    end
+    for _, n in ipairs(route) do
+        local ok = true
+        -- (never into a dungeon you did not choose - hand-ins inside one
+        -- made the guide take you into the Sunken Temple)
+        if (n.inside or n.type == "enter") and n.dungeon and not n.dungeon.extra and not Chosen(n.dungeon) then
+            ok, n._guardWhy = false, "not chosen"
+        elseif n.quest and gone[n.quest] then
+            ok = false
+        elseif n.type == "accept" and n.quest and n.quest > 0 and Q.State(n.quest, n.dungeon) == 0 then
+            for _, pre in ipairs(Q.Prereqs(n.quest) or {}) do
+                local known = false
+                -- (a quest of yours that we know: one of the other faction
+                -- - or a second way to it - is not)
+                for _, d in ipairs(P.Selected and P.Selected() or {}) do
+                    if d._turnin and d._turnin[pre] then known = true break end
+                end
+                if not known and n.dungeon._turnin and n.dungeon._turnin[pre] then known = true end
+                if known and not Q.IsCompleted(pre) and not turnedIn[pre] then ok, n._guardPre = false, pre break end
+            end
+            if not ok then gone[n.quest] = true end
+        end
+        if ok then
+            out[#out + 1] = n
+            if n.type == "turnin" and n.quest then turnedIn[n.quest] = true end
+        else
+            P.guardDropped[#P.guardDropped + 1] = n
+        end
+    end
+    return out
+end
+
+-- quests well above your level: picked up where it is on the way (a
+-- detour of 2 minutes at most), not a trip of their own
+local EARLY_DETOUR = 120 -- seconds
+function P.EarlyOnTheWay(route, here, canon)
+    local early, rest = {}, {}
+    for _, n in ipairs(route) do
+        if n._earlyAccept and n.type == "accept" and n._pos then early[#early + 1] = n else rest[#rest + 1] = n end
+    end
+    if #early == 0 then return route end
+    local function E(a, b)
+        if not (a and b) then return 0 end
+        if a.cont and b.cont and a.cont ~= b.cont then return 99999 end
+        return T.Estimate(a, b) or 99999
+    end
+    for _, n in ipairs(early) do
+        -- (after what it needs)
+        local from = 0
+        for i, m in ipairs(rest) do
+            for _, dep in ipairs(n.deps or {}) do if (canon[dep] or dep) == m then from = i end end
+            for _, c in ipairs(n._extra or {}) do if c == m then from = i end end
+        end
+        local p = { [0] = here }
+        for i, m in ipairs(rest) do p[i] = m._pos or p[i - 1] end
+        local best, bestI
+        for i = from, #rest do
+            local nb = rest[i + 1]
+            local a, b = p[i], nb and nb._pos
+            if a and not (nb and nb.inside) then -- (not in the middle of a run)
+                local extra = E(a, n._pos) + (b and E(n._pos, b) or 0) - (b and E(a, b) or 0)
+                if extra <= EARLY_DETOUR and (not best or extra < best) then best, bestI = extra, i end
+            end
+        end
+        if bestI then table.insert(rest, bestI + 1, n) end
+    end
+    return rest
+end
+
+-- a stop later in the trip that stands alone (nothing else near it before
+-- or after - its own trip there) but is close now (5 minutes): now, while
+-- you are here (In Search of The Temple, from Blasted Lands)
+local LONE_NEAR = 300 -- seconds from here
+local LONE_FAR = 1500 -- yards to the stops before and after it
+function P.LoneStopNow(route, here, canon, inSet)
+    local first = route[1]
+    if not (here and first) or P.CurrentInstance() or first.inside then return route end
+    local best, bestCost, bestI
+    for i = 2, #route do
+        local n = route[i]
+        if not n.inside and n._pos and n.type ~= "enter" and (n.type == "do" or n.type == "accept" or n.type == "turnin") then
+            local prev, nxt = route[i - 1], route[i + 1]
+            local alone = (not prev or not prev._pos or prev._pos.cont ~= n._pos.cont or G.Dist(prev._pos, n._pos) > LONE_FAR)
+                and (not nxt or not nxt._pos or nxt._pos.cont ~= n._pos.cont or G.Dist(nxt._pos, n._pos) > LONE_FAR)
+            if alone then
+                local free = true
+                for _, dep in ipairs(n.deps or {}) do
+                    local c = canon[dep] or dep
+                    if inSet[c] and not P.EntryDone(c) then free = false break end
+                end
+                for _, c in ipairs(n._extra or {}) do
+                    if inSet[c] and not P.EntryDone(c) then free = false break end
+                end
+                local c = free and here.cont == n._pos.cont and T.Estimate(here, n._pos)
+                if c and c <= LONE_NEAR and (not bestCost or c < bestCost) then best, bestCost, bestI = n, c, i end
+            end
+        end
+    end
+    if not best then return route end
+    -- (the next stop itself just as close: no need)
+    if first._pos and T.Estimate(here, first._pos) and T.Estimate(here, first._pos) <= bestCost then return route end
+    local out = { best }
+    for i, n in ipairs(route) do if i ~= bestI then out[#out + 1] = n end end
+    return out
+end
+
+-- a quest ready to hand in about as close as the next stop (3 minutes
+-- more at most): hand it in first, before starting something new
+local HANDIN_SLACK = 180 -- seconds
+local HANDIN_DETOUR = 60 -- seconds more for the trip, at most
+function P.HandInFirst(route, here, canon, inSet)
+    local first = route[1]
+    if not (here and first and first._pos) or P.CurrentInstance() then return route end
+    if first.type == "turnin" or first.inside then return route end
+    local nextCost = T.Estimate(here, first._pos)
+    if not nextCost then return route end
+    local best, bestCost, bestI
+    for i, n in ipairs(route) do
+        if i > 1 and n.type == "turnin" and not n.inside and n._pos and n.quest and Q.State(n.quest, n.dungeon) == 2 then
+            -- (only when nothing it needs comes before it in the trip)
+            local free = true
+            for _, dep in ipairs(n.deps or {}) do
+                local c = canon[dep] or dep
+                if inSet[c] and not P.EntryDone(c) then free = false break end
+            end
+            for _, c in ipairs(n._extra or {}) do
+                if inSet[c] and not P.EntryDone(c) then free = false break end
+            end
+            local c = free and T.Estimate(here, n._pos)
+            -- (and not a trip away from it and back: the next stop right
+            -- by you and the hand-in a minute away - the next stop first)
+            local back = c and T.Estimate(n._pos, first._pos)
+            local detour = back and c + back - nextCost
+            if c and c <= nextCost + HANDIN_SLACK and detour <= math.max(HANDIN_DETOUR, nextCost * 0.5)
+                and (not bestCost or c < bestCost) then best, bestCost, bestI = n, c, i end
+        end
+    end
+    if not best then return route end
+    local out = { best }
+    for i, n in ipairs(route) do if i ~= bestI then out[#out + 1] = n end end
+    return out
+end
+
+-- about to use the hearthstone for the next stop: the hand-ins and quests
+-- to take close by first - the hearthstone works as well from there
+local BEFORE_HEARTH = 2000 -- yards
+function P.BeforeHearth(route, here, canon, inSet)
+    local first = route[1]
+    if not (here and first and first._pos) or P.CurrentInstance() then return route end
+    local bind = ns.cdb.bind
+    local bindPos = bind and T.HearthReady and T.HearthReady() and G.Pos(bind)
+    if not bindPos then return route end
+    local viaHearth = T.EstimateHearth(first._pos, bindPos)
+    local direct = T.Estimate(here, first._pos)
+    if not (viaHearth and direct and viaHearth + 60 < direct) then return route end
+    return P.HereFirst(route, here, canon, inSet, BEFORE_HEARTH, { turnin = true, accept = true })
+end
+
+function P.HereFirst(route, here, canon, inSet, radius, kinds)
     if not here then return route end
+    local R = radius or HERE
     -- (inside a dungeon "here" is its entrance: what is outside by it is
     -- not right where you stand - the run comes first)
     if P.CurrentInstance() then return route end
@@ -998,7 +1577,7 @@ function P.HereFirst(route, here, canon, inSet)
         local d = n._pos and G.Dist(here, n._pos)
         if d and d < HERE and Walk then d = Walk(here, n._pos) or d end
         dist[n] = d
-        local near = d and not n.inside and n.type ~= "enter" and d < HERE
+        local near = d and not n.inside and n.type ~= "enter" and d < R and (not kinds or kinds[n.type])
         local free = near
         if near then
             -- only when nothing it needs comes later in the trip
@@ -1180,7 +1759,30 @@ function P:Replan()
             ns.Print("%s: every quest is done - taken off your list.", d.name)
         end
     end
-    P.route, P.warnings, P.doneBefore = BuildRoute(P.Selected(), level)
+    -- hand-ins of quests complete in your log, from dungeons you have not chosen
+    P.loose = {}
+    local list = P.Selected()
+    for _, d in ipairs(ns.DUNGEON_LIST) do
+        if not ns.cdb.selected[d.key] then
+            for _, st in ipairs(d.steps) do
+                if st.type == "turnin" and st.quest and ns.StepVisible(st) and Q.State(st.quest, d) == 2 then
+                    P.loose[d] = true
+                    list[#list + 1] = d
+                    break
+                end
+            end
+        end
+    end
+    -- and which hand-ins turn grey soon (2 levels or less)
+    for _, d in ipairs(list) do
+        for _, st in ipairs(d.steps) do
+            if st.type == "turnin" and st.quest then
+                local g = P.GreyAt(st.quest)
+                st._greySoon = g and g - level <= 2 and true or nil
+            end
+        end
+    end
+    P.route, P.warnings, P.doneBefore = BuildRoute(list, level)
     if ns.cdb.sideTrip and P.BuildSide then P.BuildSide() end
     P.planLevel = level
     P.plannedAt = GetTime()
@@ -1439,6 +2041,144 @@ local function BuildSide()
     P.sideDungeon = d
 end
 P.BuildSide = BuildSide
+
+----------------------------------------------------------------------
+-- Same trip: a dungeon you have not chosen whose quest chain stops at an
+-- NPC your trip goes to anyway (Gryphon Master Talonaxe: Zul'Farrak's
+-- Return to the Hinterlands, and the Sunken Temple's To The Hinterlands).
+-- Done first, you go there once instead of twice. Offered when it saves
+-- at least PAIR_SAVE seconds in all.
+--   returns { d, quests = { [q] = true }, steps, npc, at, now, later }
+----------------------------------------------------------------------
+-- "Also here": quests of dungeons you did not choose that you can pick up
+-- at a stop of your trip (within ALSO_NEAR yards) - a line on that step
+local ALSO_NEAR = 40
+function P.MarkAlsoHere(route)
+    if not P._acceptIdx then
+        P._acceptIdx = {}
+        for _, d in ipairs(ns.DUNGEON_LIST) do
+            if not d.extra then
+                for _, s in ipairs(d.steps) do
+                    if s.type == "accept" and not s.inside and s.quest and s.quest > 0 then
+                        local p = G.Pos(s.place or s)
+                        if p then
+                            -- (in squares of 100 yd: only the squares by a stop are looked at)
+                            local k = p.cont .. ":" .. math.floor(p.wx / 100) .. ":" .. math.floor(p.wy / 100)
+                            P._acceptIdx[k] = P._acceptIdx[k] or {}
+                            table.insert(P._acceptIdx[k], { s = s, d = d, p = p })
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local level = UnitLevel("player") or 1
+    for _, n in ipairs(route) do
+        n._alsoHere = nil
+        local near = {}
+        if n._pos and not n.inside and n._pos.wx then
+            local cx, cy = math.floor(n._pos.wx / 100), math.floor(n._pos.wy / 100)
+            for dx = -1, 1 do for dy = -1, 1 do
+                for _, a in ipairs(P._acceptIdx[n._pos.cont .. ":" .. (cx + dx) .. ":" .. (cy + dy)] or {}) do near[#near + 1] = a end
+            end end
+        end
+        if #near > 0 then
+            for _, a in ipairs(near) do
+                local q, d = a.s.quest, a.d
+                if not ns.cdb.selected[d.key] and a.p.cont == n._pos.cont and G.Dist(a.p, n._pos) <= ALSO_NEAR
+                    and ns.StepVisible(a.s) and Q.State(q, d) == 0 then
+                    local ok = true
+                    for _, pre in ipairs(Q.Prereqs(q) or {}) do if type(pre) == "number" and not Q.IsCompleted(pre) then ok = false break end end
+                    local req, ql = Q.RequiredLevel(q), Q.QuestLevel(q)
+                    if (req and req > level) or (ql and (ql > level + P.EARLY or ql < level - 8)) then ok = false end
+                    if ok then
+                        n._alsoHere = n._alsoHere or {}
+                        local dup = false
+                        for _, x in ipairs(n._alsoHere) do if x.q == q then dup = true end end
+                        if not dup then table.insert(n._alsoHere, { q = q, d = d }) end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local PAIR_SAVE = 300
+local PAIR_DEPTH = 4 -- quests back along the chain, at most
+function P.PairOffer()
+    if ns.cdb.sideTrip or not P.route then return end
+    local me = G.PlayerPos and G.PlayerPos()
+    if not me then return end
+    local level = UnitLevel("player") or 1
+    ns.cdb.pairNo = ns.cdb.pairNo or {}
+    -- NPCs (and their place) the trip goes to
+    local stops = {}
+    for _, n in ipairs(P.route) do
+        if n.npcKey and not n.inside and not P.EntryDone(n) and not stops[n.npcKey] then stops[n.npcKey] = n end
+    end
+    local best
+    for _, d in ipairs(ns.DUNGEON_LIST) do
+        if not d.extra and not ns.cdb.selected[d.key] then
+            for _, m in ipairs(d.steps) do
+                local stop = m.npcKey and stops[m.npcKey]
+                local q = m.quest
+                if stop and q and q > 0 and not m.inside and ns.StepVisible(m) and not Q.StepDone(m)
+                    and Q.State(q, d) ~= 3 and not ns.cdb.pairNo[d.key .. ":" .. m.npcKey] then
+                    -- the chain back to what you have done (all of it in this dungeon)
+                    local quests, ok, frontier, depth = { [q] = true }, true, { q }, 0
+                    while #frontier > 0 and ok and depth < PAIR_DEPTH do
+                        depth = depth + 1
+                        local nextF = {}
+                        for _, x in ipairs(frontier) do
+                            for _, pre in ipairs(Q.Prereqs(x) or {}) do
+                                if type(pre) == "number" and not Q.IsCompleted(pre) and not quests[pre] then
+                                    local known = false
+                                    for _, s2 in ipairs(d.steps) do if s2.quest == pre then known = true break end end
+                                    if not known then ok = false break end
+                                    quests[pre] = true; nextF[#nextF + 1] = pre
+                                end
+                            end
+                        end
+                        frontier = nextF
+                    end
+                    if #frontier > 0 then ok = false end
+                    -- (none of them above you: needs a level you lack, or well above)
+                    for x in pairs(quests) do
+                        local req, ql = Q.RequiredLevel(x), Q.QuestLevel(x)
+                        if (req and req > level) or (ql and ql > level + P.EARLY) then ok = false end
+                    end
+                    local steps = ok and P.SideSteps(d, quests) or {}
+                    local hasM = false
+                    for _, s2 in ipairs(steps) do if s2 == m then hasM = true end end
+                    if hasM then
+                        -- time: now (the chain, then on to that NPC) against later
+                        -- (from your inn: the chain, up to the NPC and back)
+                        local sp = G.Pos(stop)
+                        local pts = {}
+                        for _, s2 in ipairs(steps) do
+                            local p = s2.place and G.Pos(s2.place) or G.Pos(s2)
+                            if p then pts[#pts + 1] = p end
+                        end
+                        local function Path(from, list, to)
+                            local t, cur = 0, from
+                            for _, p in ipairs(list) do t = t + (T.Estimate(cur, p) or 0); cur = p end
+                            if to then t = t + (T.Estimate(cur, to) or 0) end
+                            return t
+                        end
+                        local b = ns.cdb.bind and G.Pos(ns.cdb.bind) or me
+                        local now = sp and (Path(me, pts, sp) - (T.Estimate(me, sp) or 0)) or 0
+                        local later = sp and (Path(b, pts, nil) + (T.Estimate(sp, b) or 0)) or 0
+                        local save = later - now
+                        if sp and save >= PAIR_SAVE and (not best or save > best.save) then
+                            best = { d = d, quests = quests, steps = steps, npc = m.npcKey, at = stop, now = math.max(0, now), later = later, save = save, quest = q }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
 
 -- quests of a dungeon you have not chosen that you can pick up right
 -- where you are (a quest giver within 150 yd; then every pick-up of that

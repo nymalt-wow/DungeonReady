@@ -338,6 +338,8 @@ function P:Refresh()
                         info = ("%d of %d quests done · %d step%s left"):format(a.mainDone, a.main, left, left == 1 and "" or "s")
                             .. (later > 0 and (" · %d left for later"):format(later) or "")
                             .. (d.reward and ("\n|cff9d9d9dReward: " .. d.reward .. "|r") or "")
+                    elseif a.main > 0 and a.mainDone == a.main and (a.handIns or 0) > 0 then
+                        info = ("All %d dungeon quests done · |cff33dd33%d hand-in%s left|r"):format(a.main, a.handIns, a.handIns == 1 and "" or "s")
                     elseif a.status == "done" then
                         info = ("All %d %squests done"):format(a.main, d.extra and "" or "dungeon ")
                     else
@@ -373,7 +375,7 @@ function P:Refresh()
                             l.text:SetText(("%s - needs a run of %s first"):format(lk.title, lk.run.name))
                         else
                             local diff = lk.level - (level or 0)
-                            l.text:SetText(("%s - needs level %d %s"):format(lk.title, lk.level,
+                            l.text:SetText(((lk.early and "%s - at level %d %s") or "%s - needs level %d %s"):format(lk.title, lk.level,
                                 diff > 0 and ("|cff9d9d9d(%d more)|r"):format(diff) or ""))
                         end
                         l:Show()

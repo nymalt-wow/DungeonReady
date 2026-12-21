@@ -46,7 +46,12 @@ function M.WantedNpc()
         end
         n = n or ns.NPCS[e.targets[1]]
     end
-    if n and n.id and n.id > 0 then return n end
+    if n and n.id and n.id > 0 then
+        -- (one of many with the same name - Jaina's guard among the
+        -- Theramore Guards: by its ID only)
+        if e.idOnly then return setmetatable({ idOnly = true }, { __index = n }) end
+        return n
+    end
 end
 
 -- by ID, or by name: WoW Forever gave some NPCs new IDs
@@ -57,7 +62,7 @@ local function IsWantedRaw(unit)
     if not guid then return end
     local name = UnitName(unit)
     if ns.Secret(name) then name = nil end
-    if id == want.id or (name and want.name and name:lower() == want.name:lower()) then
+    if id == want.id or (not want.idOnly and name and want.name and name:lower() == want.name:lower()) then
         -- someone else's mob (tagged by a player outside your group), or dead: no use to you
         if UnitIsTapDenied and UnitIsTapDenied(unit) then return end
         if UnitIsDead and UnitIsDead(unit) then return end

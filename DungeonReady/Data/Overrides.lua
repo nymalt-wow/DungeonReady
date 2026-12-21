@@ -177,6 +177,10 @@ local FIX = {
     },
     steps = {},
     levels = {
+        -- the Nekrum chain on (Wowhead: 47 and 51, elite; required not given)
+        [2993] = { 47, 45 }, [2994] = { 51, 45 },
+        -- Shaw Needs To Know (warcraft.wiki.gg: 53, needs 48)
+        [95264] = { 53, 48 },
         [98423] = { 16, 9 }, [96392] = { 15, 13 },
         [2439] = { 47, 40 }, [2440] = { 47, 40 },
         [2963] = { 50, 45 }, [2965] = { 50, 45 },
@@ -186,8 +190,10 @@ local FIX = {
         [2439] = { 2279 }, [2440] = { 2280 },
         [2963] = { 2439 }, [2965] = { 2440 },
         [96392] = { 96391 },
+        [95264] = { 95263 }, -- (after Somber News)
         -- Shadowshard Fragments needs nothing first (not missed again)
         [7070] = {}, [7068] = {},
+        [2992] = { 2991 }, [2993] = { 2992 }, [2994] = { 2993 },
     },
     -- steps you wait at: the quest giver does something first.
     -- wait = { on = "turnin" of quest `after` | "accept" of this quest,
@@ -206,11 +212,39 @@ local FIX = {
         },
     },
     add = {
+        -- A Bit of Wet Work (Alcaz Prison): the data has only "take it" and
+        -- "hand it in" (Destructoid, own words: 15 Strashaz Soldiers, 8
+        -- Strashaz Enchantresses, and Ca'zass's Head from Tidemistress
+        -- Ca'zass, the first boss). Where the naga are is not said: the
+        -- dungeon's first part (the arrow stays at the island).
+        ALCAZ = {
+            titles = { [95264] = "Shaw Needs To Know" },
+            steps = {
+                -- Shaw Needs To Know (warcraft.wiki.gg, ID 95264): from Sully
+                -- after Somber News, to Master Mathias Shaw in Stormwind
+                { quest = 95264, faction = "Alliance", type = "accept", map = 1445, x = 63.5, y = 42.3, npcKey = "n260271" },
+                { quest = 95264, faction = "Alliance", type = "turnin", map = 1453, x = 78.3, y = 70.7, npcKey = "n332" },
+                { quest = 96381, faction = "Alliance", type = "do", indoor = true, beforeTurnin = true,
+                  text = "Kill 15 Strashaz Soldiers and 8 Strashaz Enchantresses - naga, in Alcaz Prison",
+                  tip = "Naga on their way into the prison - kill them as you go." },
+                { quest = 96381, faction = "Alliance", type = "do", indoor = true, beforeTurnin = true,
+                  text = "Ca'zass's Head - from Tidemistress Ca'zass, the first boss of Alcaz Prison" },
+            },
+        },
+        -- The God Hakkar: the data has only "take it" and "hand it in" - the
+        -- egg is filled in the temple (own words, from wowclassicdb/classicdb)
+        ST = {
+            steps = {
+                { quest = 3528, type = "do", indoor = true, beforeTurnin = true, where = "Sanctum of the Fallen God",
+                  text = "Fill the Egg of Hakkar: summon the Avatar of Hakkar in the Sanctum of the Fallen God and kill him",
+                  tip = "In the middle of the Sanctum, use the Egg of Hakkar to start it. Kill the Hakkari Bloodkeepers and put out the four flames with their Hakkari Blood - then the Avatar comes. After he dies, use the egg again (or the Essence of Hakkar he drops) until it is the Filled Egg of Hakkar - before you leave." },
+            },
+        },
         -- the Mallet of Zul'Farrak: no quest, an item you make - it summons
         -- Gahz'rilla in Zul'Farrak (the quest Gahz'rilla). Optional, asked
         -- when you choose Zul'Farrak. Done by what is in your bags.
         ZF = {
-            titles = { [MALLET] = "Mallet of Zul'Farrak" },
+            titles = { [MALLET] = "Mallet of Zul'Farrak", [2992] = "The Divination", [2993] = "Return to the Hinterlands", [2994] = "Saving Sharpbeak" },
             steps = {
                 { map = 1425, x = 48.0, y = 67.0, quest = MALLET, type = "do", where = "Altar of Zul (top)",
                   text = "Kill Qiaga the Keeper at the top of the Altar of Zul - loot the Sacred Mallet",
@@ -220,6 +254,36 @@ local FIX = {
                   text = "Right-click the Sacred Mallet by the Altar of Jintha'Alor, on the top tier of Jintha'Alor",
                   haveItem = { 9240 },
                   tip = "Elites (level 45-51) all the way up. Alone: mount up and run past them, die near the top and resurrect up there." },
+                -- Nekrum's Medallion: the follow-up at the same man, after his ritual
+                { quest = 2992, faction = "Alliance", type = "accept", map = 1419, x = 66.9, y = 19.5, npcKey = "n8022",
+                  text = "The Divination - from Thadius Grimshade, right after Nekrum's Medallion" },
+                { quest = 2992, faction = "Alliance", type = "turnin", map = 1419, x = 66.9, y = 19.5, npcKey = "n8022",
+                  text = "Wait for Thadius Grimshade's ritual (about 15 seconds), then hand it in to him",
+                  tip = "He does the divination on the spot - stay by him." },
+                -- then back to the Hinterlands, and Sharpbeak at the top of
+                -- Jintha'Alor (Wowhead, own words) - the Ancient Egg for the
+                -- Sunken Temple is up there too: one trip
+                { quest = 2993, faction = "Alliance", type = "accept", map = 1419, x = 66.9, y = 19.5, npcKey = "n8022",
+                  text = "Return to the Hinterlands - from Thadius Grimshade" },
+                { quest = 2993, faction = "Alliance", type = "turnin", map = 1425, x = 9.8, y = 44.5, npcKey = "n5636",
+                  text = "Gryphon Master Talonaxe, in the cave behind the gryphons at Aerie Peak",
+                  -- (with the Sunken Temple chosen too: In Search of The Temple
+                  -- and To The Hinterlands first - it ends at Aerie Peak, so the
+                  -- one trip up there does both; else you go up twice)
+                  afterStep = { quest = 1449, type = "turnin" } },
+                { quest = 2994, faction = "Alliance", type = "accept", map = 1425, x = 9.8, y = 44.5, npcKey = "n5636",
+                  text = "Saving Sharpbeak - from Gryphon Master Talonaxe (level 51, a group helps)" },
+                { quest = 2994, faction = "Alliance", type = "do", map = 1425, x = 59.0, y = 77.0, where = "Vile Priestess Hexx",
+                  text = "Top of Jintha'Alor: kill Vile Priestess Hexx for Hexx's Key - she walks between the altar and the cave",
+                  tip = "|cffe8b04aBefore you pull:|r bring a healer - she hexes and polymorphs, and a hexed healer hurts: stand so you can break her line of sight when she casts. She walks a round between the altar and the cave, so she can join a fight you are already in. Only one key drops - it opens the cage for the whole group. Then: into the cave behind the altar for the Ancient Egg, if you have that quest.",
+                  objective = "key",
+                  tipNoItem = { items = { 9240, 9241 }, unlessDone = 2770, text = "|cffe8b04aNo Mallet of Zul'Farrak yet?|r Get the Sacred Mallet from Qiaga the Keeper at the Altar of Zul (west of here, elite) first - it is used at the altar up here, so it fits this trip. It summons Gahz'rilla in Zul'Farrak." }, },
+                { quest = 2994, faction = "Alliance", type = "do", map = 1425, x = 53.0, y = 66.5, where = "Sharpbeak's Cage",
+                  text = "Open Sharpbeak's Cage - the cave north of the altar (two elite guards at the way in)",
+                  tip = "|cffe8b04aBefore you go in:|r two elite guards stand at the way in - pull them one at a time. Whoever has Hexx's Key opens the cage, for the whole group. Then: done at the top - back to Gryphon Master Talonaxe.", objective = "sharpbeak",
+                  afterStep = { quest = 4787, type = "do" } },
+                { quest = 2994, faction = "Alliance", type = "turnin", map = 1425, x = 9.8, y = 44.5, npcKey = "n5636",
+                  text = "Back to Gryphon Master Talonaxe" },
             },
         },
         -- Legends of Maraudon: Celebras the Redeemed only comes when Celebras
@@ -355,6 +419,19 @@ function ns.ApplyOverrides()
             if st.text and list[st.text] then st.text = list[st.text] end
         end
     end
+    -- the Ancient Egg after Vile Priestess Hexx (Saving Sharpbeak), when you have both
+    for _, key in ipairs({ "ST" }) do
+        local d = ns.dungeons[key]
+        for _, st in ipairs(d and d.steps or {}) do
+            if st.quest == 4787 and st.type == "do" then
+                st.afterStep = { quest = 2994, type = "do", objective = "key" }
+                st.factionTip = { Horde = "Horde: Revantusk Village has six quests up here too (the extra Jintha'Alor (Horde)) - take them first, same climb. Hitah'ya by the egg is the one Recover the Key! asks for." }
+                st.tipNoItem = { items = { 9240, 9241 }, unlessDone = 2770, text = "|cffe8b04aNo Mallet of Zul'Farrak yet?|r Get the Sacred Mallet from Qiaga the Keeper at the Altar of Zul (west of here, elite) first - it is used at the altar up here, so it fits this trip. It summons Gahz'rilla in Zul'Farrak." }
+                st.text = "Pick up the Ancient Egg - in the cave behind the altar at the top of Jintha'Alor, at the far end"
+                st.tip = "Hitah'ya the Keeper, an elite, walks a round by the egg with two guards - pull them before you loot. Then: out again and north to Sharpbeak's cave, if you have Saving Sharpbeak."
+            end
+        end
+    end
     for key, list in pairs(WHERE) do
         local d = ns.dungeons[key]
         for _, st in ipairs(d and d.steps or {}) do
@@ -381,6 +458,82 @@ function ns.ApplyOverrides()
         for _, st in ipairs(d and d.steps or {}) do
             local f = st.text and list[st.text]
             if f then for k, v in pairs(f) do st[k] = v end end
+        end
+    end
+    -- places given on the Eastern Kingdoms map in Blackrock Mountain (Pyron,
+    -- Bodley, the Scarshield Quartermaster): there are no roads on that map,
+    -- and the nearest zone came out as Elwynn Forest - the way in from
+    -- Burning Steppes instead (one walk through to the Searing Gorge side)
+    local function InBRM(t)
+        if t.map == 1415 and t.x and t.y and math.abs(t.x - 48) < 3 and math.abs(t.y - 65.5) < 3.5 then
+            t.map, t.x, t.y = 1428, 29.5, 37.6
+            t.where = t.where or "Blackrock Mountain"
+            return true
+        end
+    end
+    for _, d in ipairs(ns.DUNGEON_LIST) do
+        for _, st in ipairs(d.steps or {}) do InBRM(st) end
+    end
+    for _, n in pairs(ns.NPCS or {}) do InBRM(n) end
+    -- Watch Yer Back (Alcaz Prison): Sully walks out of the inn after Our Man
+    -- in Theramore - the one to talk to is out by the arrow; a Sully shows
+    -- up in the inn again, but that is not him (Bartur, December 2026)
+    for _, st in ipairs(ns.dungeons.ALCAZ and ns.dungeons.ALCAZ.steps or {}) do
+        if st.quest == 95196 and (st.type == "do" or st.type == "turnin") then
+            st.tip = "Sully walks out of the inn after Our Man in Theramore - meet him out by the graveyard, where the arrow points (63.5, 42.3). A Sully shows up in the inn again, but that one is not for this quest."
+        end
+        -- (the short answer in the talk is chosen for you: hold Shift to read it all)
+        if st.quest == 95196 and st.type == "do" then st.gossip = "just give me my assignment" end
+        -- The Return of the King?: Jaina's guard is a Theramore Guard like
+        -- all the others - marked by his own ID only, and where he stands
+        if st.quest == 95198 and st.type == "do" then
+            st.idOnly = true
+            st.tip = "The guard to relieve stands at the top of Jaina's tower (66.3, 49.4) - not the Theramore Guards at the gate. Only he gets the mark; up there, Target takes the closest guard: him."
+        end
+    end
+    -- State Secrets: three of them for the one Document Box (Stormwind,
+    -- Orgrimmar, Booty Bay) - you hand it in once. Your city's is planned;
+    -- the Booty Bay one only if you take it there yourself.
+    for _, d in ipairs({ ns.dungeons.ALCAZ }) do
+        for _, st in ipairs(d and d.steps or {}) do
+            if st.quest == 96379 then st.onlyIfStarted = true end
+            if (st.quest == 96377 or st.quest == 96376) and st.type == "turnin" then
+                st.tip = "One Document Box, one State Secrets: here, or in Booty Bay instead - not both."
+            end
+        end
+    end
+    -- Mason Connery (Alcaz Prison): The Man in the Iron Chains is handed in
+    -- to him at the very bottom of the dungeon; then he walks out and waits
+    -- by the way out, just before the stairs up - the follow-up More Valuable
+    -- Than Gold is taken from him there (Bartur, December 2026)
+    for _, st in ipairs(ns.dungeons.ALCAZ and ns.dungeons.ALCAZ.steps or {}) do
+        if st.quest == 96335 and st.type == "accept" then
+            st.tip = "Mason Connery is at the very bottom of the dungeon, by the last boss - talk to him there. You come back down to him with the key."
+        end
+        if st.quest == 96335 and st.type == "turnin" then
+            st.tip = "Back down to Mason Connery at the very bottom, by the last boss - hand it in before you leave. Then he walks to the way out: talk to him again there."
+        end
+        if st.quest == 96337 and st.type == "turnin" then
+            st.tip = "Connery's Trunk: upstairs in the Moonbrook inn, the middle room (43.4, 67.8)."
+        end
+        if st.quest == 96337 and st.type == "do" then
+            st.tip = "The inn in Moonbrook, Westfall (43.4, 67.8): upstairs, the middle room, in the corner - click the loose floorboard (the piece of wood behind the box). Connery's Trunk is the end of the quest."
+        end
+        if st.quest == 96337 and st.type == "accept" then
+            st.tip = "After the hand-in Mason walks out: he waits by the way out, right before the stairs up and out of the dungeon. Take the follow-up from him there, on your way out. It ends in Westfall: Connery's Trunk upstairs in the Moonbrook inn (43.4, 67.8). In a group: all take it before he leaves."
+        end
+    end
+    -- Franclorn Forgewright: only the dead see him (Dark Iron Legacy). Die in
+    -- the lava at the end of the chain, run back as a spirit, then rise on
+    -- the platform beside it (Martin's run)
+    local FRANCLORN = { map = 1428, x = 28.95, y = 28.79 }
+    local DIE = { map = 1428, x = 27.63, y = 24.46, text = "Jump into the lava here, at the end of the chain" }
+    local RISE = { map = 1428, x = 27.49, y = 25.52, text = "Resurrect here - on the platform, out of the lava" }
+    for _, st in ipairs(ns.dungeons.BRD and ns.dungeons.BRD.steps or {}) do
+        if (st.quest == 3801 and (st.type == "accept" or st.type == "turnin")) or (st.quest == 3802 and st.type == "accept") then
+            st.map, st.x, st.y = FRANCLORN.map, FRANCLORN.x, FRANCLORN.y
+            st.ghost, st.rise = true, RISE
+            if st.quest == 3801 and st.type == "accept" then st.dieAt = DIE end
         end
     end
     for key, patch in pairs(FIX.steps) do

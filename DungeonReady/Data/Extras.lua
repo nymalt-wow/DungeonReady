@@ -263,3 +263,84 @@ ns.REP_TRACK.TIMBERMAW = {
     turnIn = { { item = 21377, per = 5, rep = 50, name = "Deadwood Headdress Feathers", short = "Feathers", at = "Grazle or Nafien" },
                { item = 21383, per = 5, rep = 50, name = "Winterfall Spirit Beads", short = "Beads", at = "Salfa" } },
 }
+
+----------------------------------------------------------------------
+-- Jintha'Alor (Horde): the Revantusk Village quests, all taken in the
+-- village and done in one climb up Jintha'Alor - with the Ancient Egg
+-- for the Sunken Temple on the same trip. Wowhead and the wiki, own words.
+-- In development: places in Jintha'Alor are rough.
+----------------------------------------------------------------------
+do
+local H = "Horde"
+local PRIMAL = { map = 1425, x = 78.2, y = 81.2 }
+local MARKHOR = { map = 1425, x = 79.4, y = 79.1 }
+local BOARD = { map = 1425, x = 78.0, y = 80.6 }
+local ALTAR = { map = 1425, x = 59.4, y = 77.4 }
+local CAVE = { map = 1425, x = 57.6, y = 86.8 }
+local function S(q, t, at, where, text, extra)
+    local s = { quest = q, type = t, faction = H, map = at.map, x = at.x, y = at.y, where = where, text = text }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+table.insert(ns.DUNGEON_LIST, {
+    key = "JINTHA_H",
+    name = "Jintha'Alor (Horde)",
+    dev = true,
+    extra = true,
+    levels = "46+",
+    minLevel = 46,
+    maxLevel = 60,
+    icon = "Interface\\Icons\\INV_Misc_Head_Troll_01",
+    reward = "Six Revantusk Village quests in one climb up Jintha'Alor - and the Ancient Egg for the Sunken Temple on the way. Elites all the way: bring a group.",
+    duration = "a long evening - 80 elites for the Guard Captain alone",
+    titles = {
+        [7845] = "Kidnapped Elder Torntusk!", [7846] = "Recover the Key!", [7847] = "Return to Primal Torntusk",
+        [7850] = "Dark Vessels", [7849] = "Separation Anxiety", [7861] = "Wanted: Vile Priestess Hexx and Her Minions",
+        [7862] = "Job Opening: Guard Captain of Revantusk Village",
+    },
+    steps = {
+        -- in Revantusk Village: take everything
+        S(7845, "accept", PRIMAL, "Primal Torntusk", "Kidnapped Elder Torntusk! - from Primal Torntusk"),
+        S(7850, "accept", PRIMAL, "Primal Torntusk", "Dark Vessels - from Primal Torntusk too"),
+        S(7861, "accept", BOARD, "Wanted poster", "Wanted: Vile Priestess Hexx and Her Minions - from the poster in the village"),
+        S(7862, "accept", BOARD, "Call to Arms!", "Job Opening: Guard Captain - from the Call to Arms! board"),
+        S(7849, "accept", MARKHOR, "Huntsman Markhor", "Separation Anxiety - from Huntsman Markhor"),
+        -- up Jintha'Alor: kill on every tier on the way
+        S(7862, "do", { map = 1425, x = 62.0, y = 73.0 }, "Jintha'Alor",
+          "On the way up: 20 Vilebranch Berserkers, Shadow Hunters, Blood Drinkers and Soul Eaters each",
+          { tip = "All of them elite - kill what you meet on every tier, and it is done by the time you reach the top. The Shadow Hunters cast Shadow Word: Pain." }),
+        S(7850, "do", { map = 1425, x = 62.0, y = 73.0 }, "Jintha'Alor",
+          "Vessels of Tainted Blood - they stand on the tiers all the way up: take them as you pass",
+          { tip = "The number asked has changed between versions - look at your quest log." }),
+        S(7849, "do", { map = 1425, x = 60.5, y = 76.0 }, "Jintha'Alor",
+          "Huntsman Malkhor's Skull and Bones - on the upper tiers",
+          { tip = "Two separate things: both must be found." }),
+        S(7861, "do", ALTAR, "Vile Priestess Hexx",
+          "Top of Jintha'Alor: Vile Priestess Hexx, and the Aman'zasi Guards around her",
+          { tip = "|cffe8b04aBefore you pull:|r bring a healer - she hexes and polymorphs, and a hexed healer hurts: stand so you can break her line of sight when she casts. She walks between the altar and the cave." }),
+        S(7845, "turnin", ALTAR, "Elder Torntusk", "Elder Torntusk - bound on the altar at the top"),
+        S(7846, "accept", ALTAR, "Elder Torntusk", "Recover the Key! - from Elder Torntusk"),
+        S(7846, "do", CAVE, "Hitah'ya the Keeper",
+          "In the cave behind the altar: kill Hitah'ya the Keeper for the Shackle Key",
+          { tip = "An elite who walks a round by the Ancient Egg with two guards. Have the Sunken Temple quest The Ancient Egg? Take the egg now - same cave." }),
+        S(7846, "turnin", ALTAR, "Elder Torntusk", "Back to Elder Torntusk with the key"),
+        S(7847, "accept", ALTAR, "Elder Torntusk", "Return to Primal Torntusk - from Elder Torntusk"),
+        -- home: hand everything in
+        S(7847, "turnin", PRIMAL, "Primal Torntusk", "Back to Primal Torntusk in Revantusk Village"),
+        S(7850, "turnin", PRIMAL, "Primal Torntusk", "Dark Vessels to Primal Torntusk"),
+        S(7861, "turnin", PRIMAL, "Primal Torntusk", "Wanted: Hexx - to Primal Torntusk"),
+        S(7862, "turnin", PRIMAL, "Primal Torntusk", "Job Opening - to Primal Torntusk"),
+        S(7849, "turnin", MARKHOR, "Huntsman Markhor", "Separation Anxiety - to Huntsman Markhor"),
+    },
+})
+if ns.QUEST_LEVELS then
+    for q, l in pairs({ [7845] = { 51, 46 }, [7846] = { 51, 46 }, [7847] = { 51, 46 }, [7850] = { 50, 46 },
+                        [7849] = { 50, 46 }, [7861] = { 51, 46 }, [7862] = { 51, 44 } }) do
+        ns.QUEST_LEVELS[q] = ns.QUEST_LEVELS[q] or l
+    end
+end
+if ns.QUEST_PREREQS then
+    ns.QUEST_PREREQS[7846] = ns.QUEST_PREREQS[7846] or { 7845 }
+    ns.QUEST_PREREQS[7847] = ns.QUEST_PREREQS[7847] or { 7846 }
+end
+end

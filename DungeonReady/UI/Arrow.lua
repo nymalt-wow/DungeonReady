@@ -130,7 +130,8 @@ function A.DistText(d)
     end
     -- a long way on foot with a mount in the bags
     if (d + (rest or 0)) >= 300 and T.HasMount() and IsOutdoors and IsOutdoors() and not (IsMounted and IsMounted())
-        and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
+        and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player"))
+        and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then
         text = text .. "  |cffff9040mount up|r"
     end
     return text
