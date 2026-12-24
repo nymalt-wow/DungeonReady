@@ -1,5 +1,14 @@
 local _, ns = ...
 
+-- quests of another dungeon done on the same mobs, in the same place, as a
+-- quest in your plan: offered to come along even if that dungeon is not
+-- chosen (Bartur: Broodling Essence for UBRS while killing for Dragonkin
+-- Menace). with = the planned quest; dungeon, quests = what to offer
+ns.PAIR_AREA = {
+    { with = 4182, dungeon = "UBRS", quests = { 4726 },
+      text = "Tinkee Steamboil at Flame Crest gives Broodling Essence - you catch the essence of the Black Broodlings with her Draco-Incarcinatrix 900, out where you kill drakes and wyrmkin for Dragonkin Menace." },
+}
+
 ----------------------------------------------------------------------
 -- Hand-made fixes on top of Data\Generated.lua (which is regenerated
 -- from the source data and must not be edited by hand).
@@ -199,6 +208,13 @@ local FIX = {
     -- wait = { on = "turnin" of quest `after` | "accept" of this quest,
     --          secs = about how long, npc = who talks, ready = what they say when done }
     waits = {
+        -- after Rhapsody's Kalimdor Kocktail (1452) Rhapsody Shindigger mixes
+        -- and tastes it (about 30 s, Bartur) before he gives Rhapsody's Tale
+        ST = {
+            { quest = 1469, type = "accept", wait = { on = "turnin", after = 1452, secs = 30,
+                npc = "Rhapsody Shindigger",
+                text = "Rhapsody mixes and tastes the kocktail - about 30 seconds. Stay here, then take Rhapsody's Tale from him." } },
+        },
         ULDA = {
             -- after Restoring the Necklace (2204) Talvash goes into his house
             -- for a spell focus (about 30 s), then offers the next part
@@ -466,6 +482,9 @@ function ns.ApplyOverrides()
     -- Burning Steppes instead (one walk through to the Searing Gorge side)
     local function InBRM(t)
         if t.map == 1415 and t.x and t.y and math.abs(t.x - 48) < 3 and math.abs(t.y - 65.5) < 3.5 then
+            -- (where it really is: the arrow goes there once you are at the
+            -- way in - Overmaster Pyron down in the mountain)
+            t.brmReal = { map = 1415, x = t.x, y = t.y }
             t.map, t.x, t.y = 1428, 29.5, 37.6
             t.where = t.where or "Blackrock Mountain"
             return true
@@ -475,6 +494,14 @@ function ns.ApplyOverrides()
         for _, st in ipairs(d.steps or {}) do InBRM(st) end
     end
     for _, n in pairs(ns.NPCS or {}) do InBRM(n) end
+    -- Overmaster Pyron walks the corridor in front of the Blackrock Depths
+    -- door (Bartur stood there: Burning Steppes 26.2, 23.3 - the data had
+    -- him a kilometre off)
+    local pyron = { map = 1428, x = 26.2, y = 23.3 }
+    for _, st in ipairs(ns.dungeons.BRD and ns.dungeons.BRD.steps or {}) do
+        if st.quest == 4262 and st.type == "do" then st.brmReal = pyron end
+    end
+    if ns.NPCS and ns.NPCS.n9026 then ns.NPCS.n9026.brmReal = pyron end
     -- Watch Yer Back (Alcaz Prison): Sully walks out of the inn after Our Man
     -- in Theramore - the one to talk to is out by the arrow; a Sully shows
     -- up in the inn again, but that is not him (Bartur, December 2026)

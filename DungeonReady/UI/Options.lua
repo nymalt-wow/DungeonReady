@@ -30,7 +30,7 @@ local DUNGEON_MODES = {
 }
 
 -- what each change needs done
-local PLANNING = { includeOptional = true, useHearth = true, levelsAbove = true }
+local PLANNING = { includeOptional = true, useHearth = true, levelsAbove = true, preferFly = true }
 local function Apply(key)
     if ns.MinimapButton and ns.MinimapButton.ApplySettings then ns.MinimapButton.ApplySettings() end
     if ns.Arrow and ns.Arrow.ApplySettings then ns.Arrow.ApplySettings() end
@@ -239,6 +239,7 @@ local function Build()
     Heading("Planning")
     Check("includeOptional", "Include optional quests", "Long attunement chains and rare book drops.")
     Check("useHearth", "Use the hearthstone in routes")
+    Check("preferFly", "Fly between Stormwind and Ironforge, not the tram", "When you have both flight paths and the gold. A bit slower, but no loading screens - and you can sit back on the way.")
     Stepper("levelsAbove", "Show a dungeon as \"almost\" this many levels early", Range(0, 6, 1), tostring)
 
     Heading("Sharing")

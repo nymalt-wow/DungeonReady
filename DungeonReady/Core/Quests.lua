@@ -96,13 +96,45 @@ local function GossipOptions()
     return {}
 end
 
+-- a "talk to someone" objective (Story of Thaurissan, Advice from Lady
+-- Prestor): the name of the one to talk to, or nil
+function Q.TalkStep(e)
+    if not (e and e.type == "do" and type(e.text) == "string") then return end
+    local who = e.text:match("^Talk to (.+)$") or e.text:match("^Speak with (.+)$") or e.text:match("^Speak to (.+)$")
+    if not who then return end
+    if e.targets and #e.targets == 1 and ns.NPCS[e.targets[1]] then return ns.NPCS[e.targets[1]].name end
+    if e.where and who:sub(1, #e.where) == e.where then return e.where end
+    return (who:gsub(",.*$", ""))
+end
+
 local function AutoGossip()
     if ns.db.autoGossip == false or (IsShiftKeyDown and IsShiftKeyDown()) then return end
     local e = ns.Planner and ns.Planner.Current and ns.Planner.Current()
-    if not (e and e.gossip) then return end
-    local npc = e.npcKey and ns.NPCS[e.npcKey]
+    if not e then return end
+    -- a "Talk to X" objective (Story of Thaurissan): a story in pages, one
+    -- choice on each - go through it for you
+    local talkTo = not e.gossip and Q.TalkStep(e)
+    if not (e.gossip or talkTo) then return end
+    local talk = talkTo and true or false
     local name = UnitName and UnitName("npc")
-    if npc and (ns.Secret(name) or name ~= npc.name) then return end
+    if talk then
+        if ns.Secret(name) or name ~= talkTo then return end
+    else
+        local npc = ns.NPCS[e.npcKey or ""]
+        if npc and (ns.Secret(name) or name ~= npc.name) then return end
+    end
+    if talk then
+        if Q.StepDone(e) then return end
+        local opts = GossipOptions()
+        local quests = 0
+        if C_GossipInfo.GetActiveQuests then quests = quests + #(C_GossipInfo.GetActiveQuests() or {}) end
+        if C_GossipInfo.GetAvailableQuests then quests = quests + #(C_GossipInfo.GetAvailableQuests() or {}) end
+        if #opts ~= 1 or quests > 0 then return end
+        local o = opts[1]
+        if o.gossipOptionID and C_GossipInfo.SelectOption then C_GossipInfo.SelectOption(o.gossipOptionID)
+        elseif o.orderIndex and C_GossipInfo.SelectOptionByIndex then C_GossipInfo.SelectOptionByIndex(o.orderIndex) end
+        return
+    end
     local want = e.gossip:lower()
     for _, o in ipairs(GossipOptions()) do
         local text = o.name
@@ -160,7 +192,21 @@ function Q:Init()
         if type(q) == "number" and ns.Planner and ns.Planner.route then
             for _, n in ipairs(ns.Planner.route) do
                 if n.quest == q and n.type == "accept" and n._earlyAccept then
-                    ns.Print("%s: picked up for later - the guide brings it back at level %d.", ns.QuestTitle(q, n.dungeon), n._earlyAccept)
+                    local title = ns.QuestTitle(q, n.dungeon)
+                    if ns.ELITE_WORLD and ns.ELITE_WORLD[q] and ns.ItemPopup and ns.ItemPopup.Ask then
+                        -- (an elite: ask - with help it can be done now)
+                        local d, lvl = n.dungeon, n._earlyAccept
+                        C_Timer.After(1, function()
+                            ns.ItemPopup.Ask(title .. " - now or later?", ("%s is an elite, for level %d. With a group you can do it now - and save coming back here to hand it in. Look for help in the chat.\n\n|cff9d9d9dAlone, wait till level %d: the guide brings it back then.|r"):format(title, lvl, lvl), {
+                                { title = "Do it now - I'll find help", fn = function()
+                                    ns.Planner.WithHelp(q, d, true); ns.Planner:Replan(); ns.RequestUpdate(0)
+                                end },
+                                { title = "Later", sub = "At level " .. lvl .. ".", close = true, fn = function() end },
+                            })
+                        end)
+                    else
+                        ns.Print("%s: picked up for later - the guide brings it back at level %d.", title, n._earlyAccept)
+                    end
                     break
                 end
             end
@@ -204,6 +250,17 @@ local function Entry(q, d)
     ScanLog()
     if logByID[q] then return logByID[q] end
     local n = Norm(ns.QuestTitle(q, d))
+    -- by name only when it can be this quest: a quest of the same name
+    -- further on in a chain whose start you have not done is another one
+    -- (not The Bearer of Bad News before Kharan Mighthammer)
+    local pre = ns.QUEST_PREREQS and ns.QUEST_PREREQS[q]
+    if pre and #pre > 0 then
+        local ok = false
+        for _, p in ipairs(pre) do
+            if logByID[p] or Q.IsCompleted(p) then ok = true break end
+        end
+        if not ok then ns.cdb.questAlias[q] = nil return end
+    end
     local alias = ns.cdb.questAlias[q]
     if alias and logByID[alias] then
         -- only while the titles still match

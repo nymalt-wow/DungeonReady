@@ -27,6 +27,17 @@ local function Near(map, x, y, r)
     local p = map and G.Pos({ map = map, x = x, y = y })
     return me and p and p.cont == me.cont and G.Dist(me, p) <= r
 end
+local BRM_NEAR, BRM_REAL = 800, 600 -- yards: from the way in, from the real place
+-- in Blackrock Mountain for a step put at the way in: where it really is
+-- (inside, the game may say Searing Gorge or Burning Steppes - by distance)
+local function BRMReal(e, me)
+    local real = e and (e.brmReal or (e.npcKey and ns.NPCS[e.npcKey] and ns.NPCS[e.npcKey].brmReal))
+    if not (real and me) then return end
+    local at, rp = G.Pos(e), G.Pos(real)
+    if (at and me.cont == at.cont and G.Dist(me, at) < BRM_NEAR) or (rp and me.cont == rp.cont and G.Dist(me, rp) < BRM_REAL) then
+        return real, rp
+    end
+end
 local function StepText(e)
     if e.nearText and e.map and Near(e.map, e.x, e.y, NEAR_TEXT) then return e.nearText end
     return e.text
@@ -39,6 +50,12 @@ local function StepTip(e)
     if e.tipNoItem and not ns.Quests.HasItem(e.tipNoItem.items)
         and not (e.tipNoItem.unlessDone and ns.Quests.IsCompleted(e.tipNoItem.unlessDone)) then
         tip = tip and (tip .. "\n" .. e.tipNoItem.text) or e.tipNoItem.text
+    end
+    -- a story told in pages (Story of Thaurissan): say so - taking the
+    -- quest is not the end of the talk
+    if not e.gossip and ns.Quests.TalkStep(e) and ns.db.autoGossip ~= false then
+        local talk = "Go through the whole talk (talk again after taking a quest) - the guide picks the answers for you (hold Shift to choose yourself)."
+        tip = tip and (tip .. "\n" .. talk) or talk
     end
     if e.factionTip then
         local ft = e.factionTip[ns.PlayerFaction() or ""]
@@ -159,7 +176,13 @@ local function StepParts(e)
     end
     -- (well above your level: picked up now, done later)
     if e and e.type == "accept" and e._earlyAccept then
-        sub = (sub or "") .. ("\n|cff9d9d9dPick it up now, while you are here - the rest waits till level %d.|r"):format(e._earlyAccept)
+        if ns.ELITE_WORLD and ns.ELITE_WORLD[e.quest] then
+            -- (an elite: worth doing now with help - Overmaster Pyron: you
+            -- would have to come back up here to hand it in)
+            sub = (sub or "") .. ("\n|cffff8040Elite, for level %d.|r |cff9d9d9dWith a group you can do it now and save a trip back here - look for help in the chat. Alone: it waits till level %d.|r"):format(e._earlyAccept, e._earlyAccept)
+        else
+            sub = (sub or "") .. ("\n|cff9d9d9dPick it up now, while you are here - the rest waits till level %d.|r"):format(e._earlyAccept)
+        end
     end
     -- (a standing to reach: where you are now)
     if e and e.needRep and not ns.Quests.StepDone(e) then
@@ -1961,6 +1984,13 @@ function GD:ComputeLegs(force)
     legsFrom, lastStepUid = me, e.uid
     local npc = e.npcKey and ns.NPCS[e.npcKey]
     local name = place.name or (npc and npc.name) or (e.type == "enter" and e.dungeon.name) or "the objective"
+    -- (in Blackrock Mountain already: straight there, no way round by a pass)
+    local real, rp = BRMReal(e, me)
+    if real and rp then
+        legs = { { kind = "walk", from = me, to = rp, seconds = G.Dist(me, rp) / 7 } }
+        rp.name = rp.name or name
+        return
+    end
     legs = T.Route(me, target, name)
     -- two ways about as quick, each with a flight path of its own (the boat
     -- to Southshore, or on foot by Refuge Pointe): you choose, once
@@ -2162,6 +2192,10 @@ function GD:Tick()
     local kind1 = legs and legs[1] and legs[1].kind or nil
     local kindChanged = kind1 ~= GD.wpKind1
     GD.wpKind1 = kind1
+    -- (at the way into Blackrock Mountain or not: the arrow goes on inside)
+    local brmNear = BRMReal(current, me2) and true or false
+    if brmNear ~= GD.brmNear then kindChanged = true end
+    GD.brmNear = brmNear
     if kindChanged or GD.wpHearth and kind1 ~= "hearth" then GD:Layout(); GD:SetWaypoint(false)
     elseif legs and before ~= #legs then GD:Layout(); GD:SetWaypoint(false)
     elseif legKey ~= GD.legKey and not (current and current.spots) then GD:Layout(); GD:SetWaypoint(false)
@@ -2343,6 +2377,13 @@ function GD:SetWaypoint(announce)
         end
     end
     spotKey = nil
+    -- (in Blackrock Mountain: the step is put at the way in from Burning
+    -- Steppes - once there, the arrow goes on to where it really is)
+    local real = BRMReal(current, G.PlayerPos and G.PlayerPos())
+    if real then
+        ns.Waypoint.Set(real.map, real.x, real.y, StepText(current) or "Here", announce, 15)
+        return
+    end
     -- (the hearthstone first: not the flight master at the other end yet -
     -- in Booty Bay, "Flight master: Gadgetzan" made no sense)
     local h = legs and legs[1]

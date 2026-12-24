@@ -22,6 +22,8 @@ local FLY = 30           -- flight speed (yards / s)
 local FLY_DETOUR = 1.3   -- flight paths are not straight lines
 local FLY_OVERHEAD = 20  -- talking to the flight master, landing
 local HEARTH_CAST = 12
+local HEARTH_MARGIN = 120 -- seconds the hearthstone must save to be used
+local HEARTH_NO_FOR = 900 -- after you close the hearthstone box: 15 minutes without it
 local HEARTHSTONE = 6948
 local NEAR = 40          -- "you are there" (yards)
 
@@ -312,6 +314,12 @@ function T.FlightTime(a, b)
     if not (a and b) then return end
     local k = a .. ">" .. b
     return (ns.db.flightTimes and ns.db.flightTimes[k]) or (ns.FLIGHT_TIMES and ns.FLIGHT_TIMES[k])
+end
+-- for planning: timed this way, else timed the other way (about the same -
+-- much closer than a guess from the distance: Stormwind > Ironforge is
+-- guessed at 2 min, flown in 3.5)
+function T.FlightPlan(a, b)
+    return T.FlightTime(a, b) or T.FlightTime(b, a)
 end
 
 local function GuessFlight(a, b)
@@ -948,7 +956,7 @@ function T.PrepareEstimates(flights)
     for _, t in ipairs(ns.TRANSPORTS) do
         local a, b = pos[t.a], pos[t.b]
         if a and b and (not t.faction or t.faction == faction) then
-            local c = t.minutes * 60 + T.TransportWait(t)
+            local c = T.TransportCost(t)
             table.insert(estPorts, { a, b, c })
             if not t.oneway then table.insert(estPorts, { b, a, c }) end
         end
@@ -984,9 +992,24 @@ end
 -- waiting for a boat or a zeppelin: on average half a round (you rarely
 -- come just as it docks); the tram runs all the time
 local BOAT_WAIT, TRAM_WAIT = 150, 30
+local SWITCH_AFTER_FLY = 180 -- see Route
 function T.TransportWait(t)
     if t.wait then return t.wait end
     return t.kind == "tram" and TRAM_WAIT or BOAT_WAIT
+end
+local TRAM_LOADS = 30 -- two loading screens (in and out of the tunnel)
+local AT_FM, AT_FM_MIN, AT_FM_SLACK = 300, 75, 60 -- yards (in the same town); seconds (see T.Route)
+local PREFER_FLY_TRAM, PREFER_FLY_MONEY = 600, 10000 -- Options "prefer flying": 1 gold
+-- seconds for a boat, zeppelin or the tram, waiting included
+function T.TransportCost(t)
+    local c = t.minutes * 60 + T.TransportWait(t) + (t.kind == "tram" and TRAM_LOADS or 0)
+    -- Options: fly, not the tram - when you have both flight paths and the
+    -- money for the flight
+    if t.kind == "tram" and ns.db.preferFly and ns.cdb.known[2] and ns.cdb.known[6]
+        and (not GetMoney or (GetMoney() or 0) >= PREFER_FLY_MONEY) then
+        c = c + PREFER_FLY_TRAM
+    end
+    return c
 end
 
 local function PortsAsNodes()
@@ -1005,7 +1028,7 @@ end
 local CLOSE = 150 -- yards: this near the target, just walk there (over a zone line too)
 -- avoid = { ports = { [portKey] = true } }: plan without those (the other
 -- of two ways about as quick)
-function T.Route(from, to, toName, avoid)
+local function RouteCore(from, to, toName, avoid)
     if not (from and to) then return end
     local sp = Speed()
     -- right by it (on a wall or a bridge on the border of two zones): no pass
@@ -1036,7 +1059,9 @@ function T.Route(from, to, toName, avoid)
     local ports, portByKey = PortsAsNodes()
     for _, p in ipairs(ports) do nodes[#nodes + 1] = p end
     local bind = T.Bind()
-    local bindPos = bind and T.HearthReady() and G.Pos(bind)
+    -- (not when you said no to it a little while ago: you ride instead)
+    local declined = T.hearthDeclined and (GetTime() - T.hearthDeclined) < HEARTH_NO_FOR
+    local bindPos = bind and T.HearthReady() and not declined and G.Pos(bind)
     if bindPos then bindPos.name = bind.name; nodes[#nodes + 1] = bindPos end
     -- passes between zones, and the cave mouth when the target is in a cave
     local passPairs = {}
@@ -1114,6 +1139,9 @@ function T.Route(from, to, toName, avoid)
                     if near == false then f = NOT_NEXT -- others between them: go through those
                     elseif passPairs[PairKey(za, zb)] then f = 4 -- over the border, not through the pass
                     elseif near == nil and (passPairs[za] or passPairs[zb]) then f = 4 end
+                    -- (next to each other on the map, but no way over the
+                    -- border on foot: Arathi - the Hinterlands)
+                    if ns.NO_WALK and ns.NO_WALK[PairKey(za, zb)] then f = NOT_NEXT end
                     if not best or f < best then best = f end
                 end
             end
@@ -1132,20 +1160,23 @@ function T.Route(from, to, toName, avoid)
     for _, t in ipairs(ns.TRANSPORTS) do
         local a, b = portByKey[t.a], portByKey[t.b]
         if a and b and (not t.faction or t.faction == faction) and not skip[t.a] and not skip[t.b] then
-            local c = t.minutes * 60 + T.TransportWait(t)
+            local c = T.TransportCost(t)
             Add(a, b, c, t.kind)
             if not t.oneway then Add(b, a, c, t.kind) end
         end
     end
-    if bindPos then Add(from, bindPos, HEARTH_CAST, "hearth") end
+    -- (the hearthstone has an hour's cooldown: worth it only when it saves
+    -- real time - not to skip a ride of a minute and a half)
+    if bindPos then Add(from, bindPos, HEARTH_CAST + HEARTH_MARGIN, "hearth") end
 
+    local onlyTo = avoid and avoid.startAt -- (from where you stand: only to this flight master)
     local function Edges(a)
         local out = {}
         for _, b in ipairs(nodes) do
-            if b ~= a and b.cont == a.cont then
+            if b ~= a and b.cont == a.cont and not (onlyTo and a == from and not (b.isFlight and b.id == onlyTo)) then
                 out[#out + 1] = { b, WalkCost(a, b), "walk" }
                 if a.isFlight and b.isFlight and not b.learn and not T.NoPath(a.id, b.id) then
-                    out[#out + 1] = { b, (T.FlightTime(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY) + FLY_OVERHEAD + (a.learn and LEARN_TALK or 0), "fly" }
+                    out[#out + 1] = { b, (T.FlightPlan(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY) + FLY_OVERHEAD + (a.learn and LEARN_TALK or 0), "fly" }
                 end
             end
         end
@@ -1155,6 +1186,7 @@ function T.Route(from, to, toName, avoid)
 
     -- Dijkstra (few dozen nodes: the simple O(n^2) version is enough)
     local dist, prev, how, done = { [from] = 0 }, {}, {}, {}
+    local flown = {}
     while true do
         local u, best
         for _, n in ipairs(nodes) do
@@ -1164,8 +1196,18 @@ function T.Route(from, to, toName, avoid)
         done[u] = true
         for _, e in ipairs(Edges(u)) do
             local v, c = e[1], e[2]
+            -- after a flight: landing to take a tram or boat on is worth it
+            -- only if it saves a lot - flying on is one click and no work
+            -- (not "fly to Ironforge, then the tram" when the flight goes on)
+            -- (a boat over the sea to another continent is no such choice:
+            -- no flight goes on there - Stormwind harbour to Auberdine)
+            if flown[u] and e[3] ~= "fly" and e[3] ~= "walk" and e[3] ~= "hearth"
+                and u.cont and v.cont and u.cont == v.cont then c = c + SWITCH_AFTER_FLY end
             local nd = best + c
-            if not dist[v] or nd < dist[v] - 0.01 then dist[v], prev[v], how[v] = nd, u, e[3] end
+            if not dist[v] or nd < dist[v] - 0.01 then
+                dist[v], prev[v], how[v] = nd, u, e[3]
+                flown[v] = flown[u] or e[3] == "fly"
+            end
         end
     end
     if not dist[to] then return nil end
@@ -1184,7 +1226,7 @@ function T.Route(from, to, toName, avoid)
         elseif l.kind == "fly" and last and last.kind == "fly" and last.to == l.from and not l.from.learn then
             -- (one flight: the game flies on over the stops by itself - not
             -- "fly to Menethil Harbor, then fly to Aerie Peak")
-            local function Hop(a, b) return T.FlightTime(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY end
+            local function Hop(a, b) return T.FlightPlan(a.id, b.id) or G.Dist(a, b) * FLY_DETOUR / FLY end
             last.via = last.via or {}
             last.via[#last.via + 1] = last.to.name
             last.hops = (last.hops or (Hop(last.from, last.to) + FLY_OVERHEAD)) + Hop(l.from, l.to)
@@ -1275,7 +1317,7 @@ function T.Route(from, to, toName, avoid)
     for _, l in ipairs(merged) do
         if l.kind == "walk" then l.seconds = G.Dist(l.from, l.to) / sp
         elseif l.kind == "fly" then
-            l.seconds = (T.FlightTime(l.from.id, l.to.id) or G.Dist(l.from, l.to) * FLY_DETOUR / FLY) + FLY_OVERHEAD
+            l.seconds = (T.FlightPlan(l.from.id, l.to.id) or G.Dist(l.from, l.to) * FLY_DETOUR / FLY) + FLY_OVERHEAD
             if l.hops and l.hops > l.seconds then l.seconds = l.hops end
         elseif l.kind == "hearth" then l.seconds = HEARTH_CAST
         else
@@ -1288,6 +1330,78 @@ function T.Route(from, to, toName, avoid)
         end
     end
     return merged, dist[to]
+end
+
+-- The way there. A tram or a boat ridden only to catch a flight that you
+-- could take where you are ("the tram to Ironforge, then fly to Refuge
+-- Pointe" from Stormwind) is worth it only if it saves a lot: flying from
+-- here is one flight, no loading screens, no work.
+local function WalkTime(a, b) return (T._walkCost and T._walkCost(a, b)) or G.Dist(a, b) / 7 end
+function T.Route(from, to, toName, avoid)
+    local legs, total = RouteCore(from, to, toName, avoid)
+    if not legs then return legs, total end
+    -- standing at a flight master, and the way is a ride: the flight from
+    -- here, if it is about as quick - flying is one click, no work
+    -- (Morgan's Vigil to Lakeshire: not the ride through the pass)
+    if not (avoid and avoid.startAt) and total and total > AT_FM_MIN then
+        local flies = false
+        for _, l in ipairs(legs) do if l.kind ~= "walk" then flies = true break end end
+        if not flies then
+            local fm, fmD
+            for _, f in ipairs(T.KnownFlights()) do
+                local fp = G.Pos(f)
+                local dd = fp and fp.cont == from.cont and G.Dist(from, fp)
+                if dd and dd < AT_FM and (not fmD or dd < fmD) then fm, fmD = f, dd end
+            end
+            if fm then
+                -- fly from here to each flight master you have, then on
+                local fmp = G.Pos(fm)
+                local bestL, bestT
+                for _, f in ipairs(T.KnownFlights()) do
+                    local fp = f.id ~= fm.id and G.Pos(f)
+                    if fp and fp.cont == from.cont and not T.NoPath(fm.id, f.id) then
+                        local fly = (T.FlightPlan(fm.id, f.id) or G.Dist(fmp, fp) * FLY_DETOUR / FLY) + FLY_OVERHEAD
+                        local rest, rt = RouteCore(fp, to, toName, avoid)
+                        if rest and rt and (not bestT or fly + rt < bestT) then
+                            local A = { id = fm.id, name = fm.name, isFlight = true }
+                            for k, v in pairs(fmp) do if A[k] == nil then A[k] = v end end
+                            local B = { id = f.id, name = f.name, isFlight = true }
+                            for k, v in pairs(fp) do if B[k] == nil then B[k] = v end end
+                            local l2 = {}
+                            local walkIn = G.Dist(from, fmp) > 5 and WalkTime(from, fmp) or 0
+                            if walkIn > 0 then l2[1] = { kind = "walk", from = from, to = A, seconds = walkIn } end
+                            l2[#l2 + 1] = { kind = "fly", from = A, to = B, seconds = fly - FLY_OVERHEAD }
+                            fly = fly + walkIn
+                            for _, l in ipairs(rest) do
+                                if not (l.kind == "walk" and l.to and G.Dist(l.to, fp) < 5) then l2[#l2 + 1] = l end
+                            end
+                            bestL, bestT = l2, fly + rt
+                        end
+                    end
+                end
+                if bestL and bestT <= total + AT_FM_SLACK then legs, total = bestL, bestT end
+            end
+        end
+    end
+    local ride
+    for i, l in ipairs(legs) do
+        if l.kind ~= "walk" and l.kind ~= "fly" and l.kind ~= "hearth" then ride = ride or l
+        elseif l.kind == "fly" and ride then
+            local skip = {}
+            for k, v in pairs(avoid and avoid.ports or {}) do skip[k] = v end
+            if ride.from.portKey then skip[ride.from.portKey] = true end
+            if ride.to.portKey then skip[ride.to.portKey] = true end
+            local a2 = {}
+            for k, v in pairs(avoid or {}) do a2[k] = v end
+            a2.ports = skip
+            local l2, t2 = RouteCore(from, to, toName, a2)
+            local flies = false
+            for _, x in ipairs(l2 or {}) do if x.kind == "fly" then flies = true end end
+            if l2 and flies and t2 and total and t2 <= total + SWITCH_AFTER_FLY then return l2, t2 end
+            break
+        end
+    end
+    return legs, total
 end
 
 -- a flight master you do not have, close to a walk of the trip (in the

@@ -46,6 +46,20 @@ function M.WantedNpc()
         end
         n = n or ns.NPCS[e.targets[1]]
     end
+    -- (a step with only a name - "Speak with Ragged John in the cave": the
+    -- NPC of that name)
+    if not n then
+        local name = e.where or (ns.Quests.TalkStep and ns.Quests.TalkStep(e))
+        if type(name) == "string" and (e.type == "do" or e.type == "accept" or e.type == "turnin") then
+            if not M.byName then
+                M.byName = {}
+                for _, x in pairs(ns.NPCS or {}) do
+                    if x.name and x.id and x.id > 0 and not M.byName[x.name] then M.byName[x.name] = x end
+                end
+            end
+            n = M.byName[name]
+        end
+    end
     if n and n.id and n.id > 0 then
         -- (one of many with the same name - Jaina's guard among the
         -- Theramore Guards: by its ID only)

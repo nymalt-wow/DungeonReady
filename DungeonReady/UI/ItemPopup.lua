@@ -306,6 +306,9 @@ local function BuildHearth()
     close:SetPoint("TOPRIGHT", 2, 2)
     close:SetScript("OnClick", function()
         hearthDismissed = hearth.key
+        -- (closed: you will ride - the plan without the hearthstone for a while)
+        ns.Travel.hearthDeclined = GetTime()
+        if ns.Guide and ns.Guide.ComputeLegs then ns.Guide:ComputeLegs(true); ns.Guide:Layout(); ns.Guide:SetWaypoint(false) end
         if not InCombatLockdown() then hearth:Hide() end
     end)
     hearthBtn = CreateFrame("Button", "DungeonReadyHearthPopupButton", hearth, "SecureActionButtonTemplate,UIPanelButtonTemplate")
@@ -1132,9 +1135,16 @@ function IP:Init()
         C_Timer.NewTicker(3, function() ns.Safe("run ready", IP.RunTick) end)
         C_Timer.NewTicker(5, function() ns.Safe("same trip", IP.PairTick) end)
         C_Timer.NewTicker(3, function() ns.Safe("leave check", IP.LeaveTick) end)
+        C_Timer.NewTicker(1, function() ns.Safe("boss alert", IP.AlertWatch); ns.Safe("boss alert", IP.AlertTick) end)
         C_Timer.NewTicker(2, function() ns.Safe("overview", IP.OverviewUpdate) end)
     end
     ns:On("UPDATE_FACTION", function() ns.Safe("rep window", IP.RepUpdate) end)
+    ns:On("BAG_UPDATE_DELAYED", function() ns.Safe("boss alert", IP.AlertBags) end)
+    -- (the combat log is closed to addons on this client: a boss fight that
+    -- ends won, or a dead boss in your target or the boss frames)
+    ns:On("ENCOUNTER_END", function(_, name, _, _, success)
+        if success == 1 and name then ns.Safe("boss alert", IP.AlertDiedName, name) end
+    end)
     for _, ev in ipairs({ "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA" }) do
         ns:On(ev, function() C_Timer.After(0.5, function() ns.Safe("wings", IP.WingTick) end) end)
     end
@@ -1568,11 +1578,30 @@ local function AskRun(d, near)
 end
 -- Same trip: a dungeon you did not choose, whose chain stops at an NPC
 -- your trip goes to (Talonaxe) - asked once per chain
+-- the same mobs, another dungeon's quest (Broodling Essence with Dragonkin
+-- Menace): asked once
+function IP.AreaPairTick()
+    local o = ns.Planner.AreaPairOffer()
+    if not o then return end
+    local key = "area:" .. o.d.key .. ":" .. o.with
+    ns.cdb.pairAsked = ns.cdb.pairAsked or {}
+    if ns.cdb.pairAsked[key] then return end
+    ns.cdb.pairAsked[key] = true
+    local names = {}
+    for q in pairs(o.quests) do names[#names + 1] = ns.QuestTitle(q, o.d) or "?" end
+    local with = ns.QuestTitle(o.with) or "?"
+    IP.Ask("Same mobs: " .. table.concat(names, ", "), ("%s\n\n|cff9d9d9dIt is for %s, which you do later - done now, it is one trip less then.|r"):format(o.text or "", o.d.name), {
+        { title = "Add to this trip", sub = "Done along with " .. with .. " - " .. o.d.name .. " stays not chosen.",
+          fn = function() ns.cdb.sideTrip = { key = o.d.key, quests = o.quests }; Replan() end },
+        { title = "No thanks", sub = "Not asked again for this.", close = true, fn = function() end },
+    })
+end
+
 function IP.PairTick()
     if InCombatLockdown() or ns.Planner.CurrentInstance() or (ask and ask:IsShown()) then return end
     if UnitOnTaxi and UnitOnTaxi("player") then return end
     local o = ns.Planner.PairOffer()
-    if not o then return end
+    if not o then return IP.AreaPairTick() end
     local key = o.d.key .. ":" .. o.npc -- (one question per dungeon and NPC)
     ns.cdb.pairAsked = ns.cdb.pairAsked or {}
     if ns.cdb.pairAsked[key] then return end
@@ -1623,6 +1652,64 @@ function IP.LeaveTick()
     local short = {}
     for _, l in ipairs(lines) do short[#short + 1] = l:gsub("\n.*$", "") end
     ns.Print("|cffff8040Before you leave %s:|r %s.", d.name, table.concat(short, ", "))
+end
+
+-- a warning right after a boss dies (or an item comes into your bags) for
+-- a step people forget in there: shown once, out of combat
+-- { npc = boss id | item = item id, quest, state = the quest state it is
+--   for (0 not taken, 1 in log, not done), head, text }
+IP.ALERTS = {
+    -- the Shade of Eranikus drops the Essence of Eranikus: it starts the quest
+    { item = 10454, npc = 5709, boss = "Shade of Eranikus", quest = 3373, state = 0, head = "The Essence of Eranikus",
+      text = "The Shade of Eranikus dropped the |cffffd200Essence of Eranikus|r.\n\n1. Right-click it in your bags - it starts the quest.\n2. Hand it in at the |cffffd200Essence Font|r, in the corner just behind where he fell. It ends there (the reward is the Chained Essence of Eranikus).\n\n|cff9d9d9dDo it before you leave - it is in here.|r" },
+    -- the Avatar of Hakkar is dead: fill the egg now (The God Hakkar)
+    { npc = 8443, boss = "Avatar of Hakkar", quest = 3528, state = 1, head = "Fill the Egg of Hakkar",
+      text = "The Avatar of Hakkar is dead. |cffffd200Use the Egg of Hakkar|r now (and on the Essence of Hakkar he left) until it is the |cffffd200Filled Egg of Hakkar|r.\n\n|cff9d9d9dOnce you leave the temple it cannot be filled - it takes a new run.|r" },
+}
+local alertDue, alertSaid = {}, {}
+local function AlertDue(a)
+    if alertSaid[a] then return end
+    if ns.Quests.State(a.quest) ~= a.state then return end
+    alertDue[a] = true
+end
+function IP.AlertTick()
+    if not next(alertDue) or InCombatLockdown() or (ask and ask:IsShown()) then return end
+    for a in pairs(alertDue) do
+        alertDue[a] = nil
+        if ns.Quests.State(a.quest) == a.state and not alertSaid[a] then
+            alertSaid[a] = true
+            IP.Ask(a.head, a.text, { { title = "OK", close = true, fn = function() end } })
+            ns.Print("|cffff8040%s:|r %s", a.head, (a.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("\n+", " ")))
+            return
+        end
+    end
+end
+function IP.AlertDied(npcID)
+    for _, a in ipairs(IP.ALERTS) do if a.npc == npcID then AlertDue(a) end end
+    IP.AlertTick()
+end
+function IP.AlertDiedName(name)
+    for _, a in ipairs(IP.ALERTS) do if a.boss == name then AlertDue(a) end end
+    IP.AlertTick()
+end
+local deadSeen = {}
+function IP.AlertWatch()
+    if not (UnitGUID and UnitIsDead) or not (ns.Planner.CurrentInstance and ns.Planner.CurrentInstance()) then return end
+    for _, u in ipairs({ "target", "boss1", "boss2", "boss3", "focus" }) do
+        local g = UnitGUID(u)
+        if type(g) == "string" and not ns.Secret(g) and UnitIsDead(u) and not deadSeen[g] then
+            deadSeen[g] = true
+            local id = tonumber(g:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)") or "")
+            if id then IP.AlertDied(id) end
+        end
+    end
+end
+function IP.AlertBags()
+    if not GetItemCount then return end
+    for _, a in ipairs(IP.ALERTS) do
+        if a.item and (ns.Try(GetItemCount, a.item) or 0) > 0 then AlertDue(a) end
+    end
+    IP.AlertTick()
 end
 
 function IP.RunTick()
@@ -1679,7 +1766,18 @@ local function OvRow(i)
     r.left:SetJustifyH("LEFT")
     r.left:SetWordWrap(false)
     r:SetScript("OnClick", function(self)
-        if self.run then RunNow(self.run)
+        if self.help then
+            local q, d = self.help.q, self.help.d
+            local title = ns.QuestTitle(q, d) or "?"
+            IP.Ask("Do " .. title .. " now?", ("%s is for a higher level than you. With help - a group - you can do it now.\n\n|cff9d9d9dThe rest of its chain comes along. The level the game asks for still counts.|r"):format(title), {
+                { title = "Do it now - I have help", fn = function()
+                    ns.Planner.WithHelp(q, d, true)
+                    ns.Planner:Replan(); ns.RequestUpdate(0)
+                    ns.Print("%s and what follows: in the plan now (with help).", title)
+                end },
+                { title = "Wait for the level", close = true, fn = function() end },
+            })
+        elseif self.run then RunNow(self.run)
         elseif self.choose then
             ns.cdb.selected[self.choose.key] = true
             if ns.cdb.sideTrip and ns.cdb.sideTrip.key == self.choose.key then ns.cdb.sideTrip = nil end
@@ -1723,6 +1821,20 @@ local function Titles(list, d, max)
     if #list > max then s = s .. (" %s+%d|r"):format(GREY, #list - max) end
     return s
 end
+-- "Next:" in words - what you do and where ("hand in Rhapsody's Kalimdor
+-- Kocktail (The Hinterlands)")
+function IP.NextText(x, d)
+    local n = x.what == "chain" and x.now
+    if n then
+        local verb = n.type == "accept" and "take" or n.type == "turnin" and "hand in" or "do"
+        local p = n._pos or (n.map and ns.Geo.Pos(n))
+        local zone = p and ns.Geo.ZoneName(ns.Geo.ZoneAt(p) or p.map)
+        return ("%s %s%s"):format(verb, ns.QuestTitle(n.quest, d) or "?", zone and (" (" .. zone .. ")") or "")
+    end
+    local q = x.q or (x.quests and x.quests[1])
+    return (ns.QuestTitle(q, d) or "?") .. (x.zone and (" (" .. x.zone .. ")") or "")
+end
+
 -- The overview lives in the guide now, on its Overview tab
 local ovTop = 102
 function IP.OverviewHide() if ov then ov:Hide() end end
@@ -1731,7 +1843,7 @@ function IP.OverviewInGuide(guide, top)
     IP.OverviewUpdate()
     return ov and ov:IsShown() and ov:GetHeight() or 0
 end
--- a short status for the tab: "1 ready", "2 hand-ins"
+-- a short status for the tab: "1 dungeon ready", "2 hand-ins"
 function IP.OverviewShort()
     local ready, hands = 0, #ns.Planner.LooseHandIns()
     for _, e in ipairs(ns.Planner.Overview()) do
@@ -1741,7 +1853,7 @@ function IP.OverviewShort()
         end
     end
     local t = {}
-    if ready > 0 then t[#t + 1] = ("|cff33dd33%d ready|r"):format(ready) end
+    if ready > 0 then t[#t + 1] = ("|cff33dd33%d dungeon%s ready|r"):format(ready, ready == 1 and "" or "s") end
     if hands > 0 then t[#t + 1] = ("|cffe8b04a%d hand-in%s|r"):format(hands, hands == 1 and "" or "s") end
     return table.concat(t, " ")
 end
@@ -1766,7 +1878,7 @@ function IP.OverviewUpdate()
         hands = hands + (e.state == "handin" and e.hand or 0)
     end
     local W = guide:GetWidth() - 20
-    ov.line:SetText(("Your dungeons: %d of %d ready%s"):format(ready, chosen,
+    ov.line:SetText(("Your dungeons: %d of %d ready to go in%s"):format(ready, chosen,
         hands > 0 and (" · %d hand-in%s"):format(hands, hands == 1 and "" or "s") or ""))
     ov.toggle:SetText(ns.cdb.overviewOpen and "-" or "+")
     for _, r in ipairs(ovRows) do r:Hide() end
@@ -1795,6 +1907,8 @@ function IP.OverviewUpdate()
             r.left:SetPoint("RIGHT", r, "RIGHT", -(rw + 8), 0)
             r.left:SetText(left)
             r.run, r.open, r.choose, r.tip = opts.run, opts.open, opts.choose, opts.tip
+            r.help = opts.help
+            if opts.help then r.tip = { "Do it now?", "Click if you have help (a group) for it - it comes into the plan now, with the rest of its chain." } end
             r:Show()
             y = y - 15
         end
@@ -1812,8 +1926,10 @@ function IP.OverviewUpdate()
                 if open == nil then open = (d == curD) end
                 local ql = ns.Planner.QuestList(d)
                 local get, inside, log, lvl, after, firstGet = 0, 0, 0, 0, 0, nil
+                local chainsN = 0
                 for _, x in ipairs(ql) do
-                    if x.what == "get" then get = get + 1; firstGet = firstGet or x
+                    if x.what == "chain" then get = get + 1; chainsN = chainsN + 1; firstGet = firstGet or x
+                    elseif x.what == "get" then get = get + 1; firstGet = firstGet or x
                     elseif x.what == "inside" then inside = inside + 1
                     elseif x.what == "log" then log = log + 1
                     elseif x.what == "level" then lvl = lvl + 1
@@ -1836,14 +1952,19 @@ function IP.OverviewUpdate()
                     status = ("%swaits for level %d|r"):format(YELLOW, e.level or 0)
                     sub = ("%d quest%s open%s then."):format(lvl, lvl == 1 and "" or "s", lvl == 1 and "s" or "")
                 elseif get > 0 then
-                    status = ("%s%d still to get first|r"):format(YELLOW, get)
-                    sub = ("Next: %s%s"):format(ns.QuestTitle(firstGet.q, d) or "?", firstGet.zone and (" (" .. firstGet.zone .. ")") or "")
+                    -- (a chain counts once: "1 chain to finish first")
+                    if chainsN == get then
+                        status = ("%s%d chain%s to finish first|r"):format(YELLOW, get, get == 1 and "" or "s")
+                    else
+                        status = ("%s%d to do first|r"):format(YELLOW, get)
+                    end
+                    sub = "Next: " .. IP.NextText(firstGet, d)
                 elseif begun then
                     status = GOLD .. "go back in|r"
                     sub = ("You left before the end - %d step%s left inside."):format(leftIn, leftIn == 1 and "" or "s")
                 elseif log + inside > 0 then
                     status = ns.cdb.runNow == d.key and (GREEN .. "running now|r") or (GREEN .. "ready to go in|r")
-                    sub = "You have all you can get before the run." .. (inside > 0 and (" %d more come inside."):format(inside) or "")
+                    sub = "All picked up." .. (inside > 0 and (" %d more you get inside."):format(inside) or "")
                 elseif after > 0 then
                     status = ("%s%d to hand in|r"):format(GOLD, after)
                     sub = "The run is done - hand them in."
@@ -1859,12 +1980,37 @@ function IP.OverviewUpdate()
                 if open then
                     for _, x in ipairs(ql) do
                         local right
-                        if x.what == "get" then right = YELLOW .. "still to get" .. (x.zone and (" - " .. x.zone) or "") .. "|r"
-                        elseif x.what == "level" then right = ("%sopens at level %d|r"):format(YELLOW, x.level)
+                        if x.what == "chain" then
+                            local n = x.now
+                            local p = n and (n._pos or (n.map and ns.Geo.Pos(n)))
+                            local zone = p and ns.Geo.ZoneName(ns.Geo.ZoneAt(p) or p.map)
+                            Row(("%s> %s|r %s(%d of %d left)|r"):format(YELLOW, ns.QuestTitle(x.quests[1], d) or "?", GREY, x.left, x.total), nil,
+                                YELLOW .. "now" .. (zone and (": " .. zone) or "") .. "|r", { indent = 12 })
+                            local t = {}
+                            for k, q in ipairs(x.quests) do if k > 1 then t[#t + 1] = ns.QuestTitle(q, d) or "?" end end
+                            if #t > 0 then Row(GREY .. "then " .. table.concat(t, " > ") .. "|r", nil, nil, { indent = 24 }) end
+                        elseif x.what == "get" then right = YELLOW .. "still to get" .. (x.zone and (" - " .. x.zone) or "") .. "|r"
+                        elseif x.what == "level" then
+                            local inLog = ns.Quests.State(x.q, d) >= 1
+                            right = ("%s%s level %d|r"):format(YELLOW, inLog and "in log - do at" or "at", x.level)
                         elseif x.what == "after" then right = GOLD .. "hand in" .. (x.zone and (" - " .. x.zone) or "") .. "|r"
+                        elseif x.what == "inrun" then
+                            local rd = ns.dungeons[x.run]
+                            right = GREY .. "on the " .. (rd and rd.name or x.run) .. " run|r"
                         else right = WHAT[x.what] end
-                        local mark = (x.what == "log") and (GREEN .. "+|r ") or "  "
-                        Row(mark .. (ns.QuestTitle(x.q, d) or "?"), nil, right, { indent = 12 })
+                        if x.what ~= "chain" then
+                            local mark = (x.what == "log") and (GREEN .. "+|r ") or "  "
+                            local title = ns.QuestTitle(x.q, d) or "?"
+                            -- (parts of one chain with the same name: one row -
+                            -- The True Masters x6)
+                            if x.parts and x.parts > 1 then title = ("%s %s(%d parts)|r"):format(title, GREY, x.parts) end
+                            Row(mark .. title, nil, right, { indent = 12, help = x.what == "level" and { q = x.q, d = d } or nil })
+                            -- (in your log already: say plainly that it can be done now)
+                            if x.what == "level" and ns.Quests.State(x.q, d) >= 1 then
+                                Row(GOLD .. "> Do it now|r" .. GREY .. " - if you have help|r", nil, nil,
+                                    { indent = 24, help = { q = x.q, d = d } })
+                            end
+                        end
                     end
                     if (e.state == "ready" or e.state == "waitlevel" or begun) and not d.extra and ns.cdb.runNow ~= d.key then
                         Row(GOLD .. "> Go in now|r" .. (e.state == "waitlevel" and (GREY .. " (leaves the later ones out)|r") or ""), nil, nil,

@@ -57,6 +57,7 @@ ns.PASSES = {
     { a = 1437, b = 1417, map = 1437, x = 51.0, y = 8.5, name = "Thandol Span" },     -- Wetlands - Arathi Highlands
     { a = 1429, b = 1433, map = 1429, x = 94.2, y = 72.3, name = "Three Corners" },   -- Elwynn Forest - Redridge (walked: the road east)
     { a = 1433, b = 1428, map = 1433, x = 41.5, y = 6.5, name = "the pass to Burning Steppes" }, -- Redridge - Burning Steppes (walked, December 2026)
+    { a = 1443, b = 2652, map = 1443, x = 58.4, y = 88.4, name = "the way south out of Desolace" }, -- Desolace - the zone south of it (walked by Bartur)
     -- Searing Gorge - Burning Steppes: mountains all round, the only way on
     -- foot is through Blackrock Mountain
     -- (the border inside the mountain, learned by Bartur; mouthA: the way
@@ -86,6 +87,11 @@ ns.PASSES = {
     -- through it is in ns.VIAS below)
     { a = 1448, b = 1450, map = 1448, x = 65.0, y = 8.3, name = "Timbermaw Hold (the tunnel)", -- Felwood - Moonglade
       rep = { id = 576, need = 3, name = "Timbermaw", advice = "Do the Timbermaw extra first?" } },
+}
+-- zones next to each other with no way over the border on foot (mountains
+-- all along): go round, or fly to the zone itself. Key: low:high uiMap.
+ns.NO_WALK = {
+    ["1417:1425"] = true, -- Arathi Highlands - The Hinterlands (Bartur: from Refuge Pointe there is no way)
 }
 -- places that look like a pass but are not (a fall off a cliff): a pass
 -- learned near one of these is dropped
@@ -612,11 +618,12 @@ ns.FLIGHT_NPCS = {
 -- Flight times measured in game ("from>to" flight node IDs = seconds);
 -- your own measurements replace these
 ns.FLIGHT_TIMES = {
-    ["8>6"] = 109, -- Thelsamar -> Ironforge
-    -- timed in game (December 2026), seconds
-    ["2>4"] = 78, ["4>2"] = 82, ["2>45"] = 177, ["6>2"] = 212, ["4>6"] = 325,
-    ["6>8"] = 102, ["6>14"] = 265, ["7>6"] = 89, ["8>7"] = 153, ["45>3276"] = 281, ["3276>6"] = 282,
-    ["32>31"] = 163, ["39>32"] = 153,
+    -- timed in game by Bartur (Alliance, December 2026), seconds
+    ["2>4"] = 79, ["2>5"] = 114, ["2>16"] = 450, ["2>19"] = 245, ["2>45"] = 177, ["4>2"] = 82, ["4>6"] = 325, ["5>2"] = 113,
+    ["5>71"] = 61, ["6>2"] = 210, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172, ["7>2"] = 260, ["7>6"] = 89,
+    ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["14>6"] = 206, ["16>43"] = 73, ["19>45"] = 266, ["32>31"] = 163,
+    ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176, ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256, ["43>14"] = 68, ["45>2"] = 189,
+    ["45>5"] = 150, ["45>3276"] = 281, ["71>5"] = 63, ["71>74"] = 103, ["74>6"] = 94, ["80>37"] = 438, ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
 }
 
 ns.CAVES = {

@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.222"
+ns.VERSION = "0.11.259"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -142,6 +142,7 @@ local DB_DEFAULTS = {
     alertSound = true,      -- sound + chat line when that NPC is close
     includeOptional = false,-- long chains and rare drops in the route too
     useHearth = true,       -- hearthstone in routes
+    preferFly = false,      -- fly Stormwind <> Ironforge, not the tram
     levelsAbove = 3,        -- a dungeon shows as "almost" up to this many levels early
     shareGroup = true,      -- share quest status and learned ways with your group
     shareGuild = true,      -- share learned ways with your guild (and hear about new versions)
