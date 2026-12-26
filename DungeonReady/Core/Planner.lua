@@ -299,7 +299,8 @@ P.RunLock = RunLock
 local EARLY = 3
 P.EARLY = EARLY
 -- elites out in the world: they wait till the quest's own level
-ns.ELITE_WORLD = ns.ELITE_WORLD or { [4262] = true, [3906] = true, [4182] = true }
+ns.ELITE_WORLD = ns.ELITE_WORLD or {}
+for _, q in ipairs({ 4262, 3906, 4182 }) do ns.ELITE_WORLD[q] = true end
 -- "I have help": do this quest and the rest of its chain now, not at its
 -- level (Overview, a quest that opens at a higher level). Only the level the
 -- game asks for still counts.

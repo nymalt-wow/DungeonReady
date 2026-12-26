@@ -344,3 +344,123 @@ if ns.QUEST_PREREQS then
     ns.QUEST_PREREQS[7847] = ns.QUEST_PREREQS[7847] or { 7846 }
 end
 end
+
+----------------------------------------------------------------------
+-- The key to Scholomance (both factions): the Skeleton Key. Quest IDs and
+-- places from Wowhead (Classic/Forever) and its comments, texts in our own
+-- words. In development: places checked as we play it.
+-- Alliance: Commander Ashlam Valorfist and Alchemist Arbington at
+-- Chillwind Camp. Horde: Apothecary Dithers at the Bulwark.
+----------------------------------------------------------------------
+do
+local ASHLAM = { map = 1422, x = 42.7, y = 84.0 }   -- Chillwind Camp (comments: 42,84)
+local ARBINGTON = { map = 1422, x = 42.8, y = 83.6 } -- next to him (comments: 42,83 / 42,85)
+local DITHERS = { map = 1420, x = 83.2, y = 69.2 }  -- the Bulwark, Tirisfal Glades (Wowhead, Bartur checked)
+local KRINKLE = { map = 1446, x = 51.4, y = 28.7 }  -- Gadgetzan, by the auction house stairs
+local SORROW = { map = 1422, x = 48.5, y = 78.0 }   -- Sorrow Hill
+local TOWERS = { map = 1422, x = 43.2, y = 67.6 }   -- Andorhal, in the middle of the four towers
+local ANDORHAL = { map = 1422, x = 44.5, y = 67.5 }
+local PLUME = { map = 1449, x = 48.0, y = 48.0 }    -- top of Fire Plume Ridge, north shore of the lava
+local ARAJ = { map = 1422, x = 45.4, y = 69.0 }     -- Andorhal, east of the big town hall
+local function S(fac, q, t, at, where, text, extra)
+    local s = { faction = fac, quest = q, type = t, map = at.map, x = at.x, y = at.y, where = where, text = text }
+    for k, v in pairs(extra or {}) do s[k] = v end
+    return s
+end
+table.insert(ns.DUNGEON_LIST, {
+    key = "SCHOLOKEY",
+    name = "Scholomance key",
+    dev = true,
+    extra = true,
+    levels = "50+",
+    minLevel = 50,
+    maxLevel = 60,
+    icon = "Interface\\Icons\\INV_Misc_Key_11",
+    reward = "The Skeleton Key - it opens Scholomance. Araj the Summoner at the end is elite: bring a group.",
+    duration = "two or three sessions - Western Plaguelands, Gadgetzan and Un'Goro",
+    titles = {
+        [5066] = "A Call to Arms: The Plaguelands!", [5090] = "A Call to Arms: The Plaguelands!", [5091] = "A Call to Arms: The Plaguelands!",
+        [5092] = "Clear the Way", [5097] = "All Along the Watchtowers", [5533] = "Scholomance", [5537] = "Skeletal Fragments",
+        [5538] = "Mold Rhymes With...", [5801] = "Fire Plume Forged", [5803] = "Araj's Scarab", [5505] = "The Key to Scholomance",
+        [838] = "Scholomance", [964] = "Skeletal Fragments", [5514] = "Mold Rhymes With...", [5802] = "Fire Plume Forged",
+        [5804] = "Araj's Scarab", [5511] = "The Key to Scholomance",
+    },
+    steps = {
+        -- Alliance: the call to arms (taken in the capitals) ends at Chillwind Camp
+        S(A, 5066, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Commander Ashlam Valorfist at Chillwind Camp", { onlyIfStarted = true }),
+        S(A, 5090, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Commander Ashlam Valorfist at Chillwind Camp", { onlyIfStarted = true }),
+        S(A, 5091, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Commander Ashlam Valorfist at Chillwind Camp", { onlyIfStarted = true }),
+        S(A, 5092, "accept", ASHLAM, "Commander Ashlam Valorfist", "From Ashlam Valorfist"),
+        S(A, 5092, "do", SORROW, "Sorrow Hill", "Kill 10 Skeletal Flayers and 10 Slavering Ghouls on Sorrow Hill"),
+        S(A, 5092, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Back to Ashlam Valorfist"),
+        S(A, 5097, "accept", ASHLAM, "Commander Ashlam Valorfist", "From Ashlam - you get the Beacon Torch"),
+        S(A, 5097, "do", TOWERS, "Andorhal towers", "Use the Beacon Torch in the doorway of each of the four towers in Andorhal",
+          { tip = "The towers (from Wowhead comments): about 40, 71 - 42, 66 - 44, 63 - 46, 70. Stand in or right by the door." }),
+        S(A, 5097, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Back to Ashlam with the torch"),
+        S(A, 5533, "accept", ASHLAM, "Commander Ashlam Valorfist", "Scholomance - from Ashlam"),
+        S(A, 5533, "turnin", ARBINGTON, "Alchemist Arbington", "Alchemist Arbington, right by him"),
+        S(A, 5537, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington"),
+        S(A, 5537, "do", ANDORHAL, "Andorhal", "Collect 15 Skeletal Fragments from the skeletons in Western Plaguelands - Andorhal has plenty"),
+        S(A, 5537, "turnin", ARBINGTON, "Alchemist Arbington", "Back to Arbington"),
+        S(A, 5538, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington - he gives you the Imbued Skeletal Fragments"),
+        S(A, 5538, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold"),
+        S(A, 5801, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold", { tip = "Bring 2 Thorium Bars (the auction house) for the forge." }),
+        S(A, 5801, "do", PLUME, "Fire Plume Ridge", "Up on Fire Plume Ridge: use the mold at the north shore of the lava lake (with 2 Thorium Bars) - the Unfinished Skeleton Key",
+          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake." }),
+        S(A, 5801, "turnin", ARBINGTON, "Alchemist Arbington", "Back to Arbington at Chillwind Camp"),
+        S(A, 5803, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington"),
+        S(A, 5803, "do", ARAJ, "Araj the Summoner", "Kill Araj the Summoner in Andorhal and take Araj's Scarab - elite, bring a group"),
+        S(A, 5803, "turnin", ARBINGTON, "Alchemist Arbington", "Back to Arbington"),
+        S(A, 5505, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington"),
+        S(A, 5505, "turnin", ARBINGTON, "Alchemist Arbington", "Hand it in - the Skeleton Key"),
+        -- Horde: all at the Bulwark with Apothecary Dithers
+        S(H, 838, "accept", DITHERS, "Apothecary Dithers", "Apothecary Dithers at the Bulwark"),
+        S(H, 838, "turnin", DITHERS, "Apothecary Dithers", "Talk to Dithers again"),
+        S(H, 964, "accept", DITHERS, "Apothecary Dithers", "From Dithers"),
+        S(H, 964, "do", ANDORHAL, "Andorhal", "Collect 15 Skeletal Fragments from the skeletons in Western Plaguelands - Andorhal has plenty"),
+        S(H, 964, "turnin", DITHERS, "Apothecary Dithers", "Back to Dithers"),
+        S(H, 5514, "accept", DITHERS, "Apothecary Dithers", "From Dithers - the Imbued Skeletal Fragments"),
+        S(H, 5514, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold"),
+        S(H, 5802, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold", { tip = "Bring 2 Thorium Bars (the auction house) for the forge." }),
+        S(H, 5802, "do", PLUME, "Fire Plume Ridge", "Up on Fire Plume Ridge: use the mold at the north shore of the lava lake (with 2 Thorium Bars) - the Unfinished Skeleton Key",
+          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake." }),
+        S(H, 5802, "turnin", DITHERS, "Apothecary Dithers", "Back to Dithers at the Bulwark"),
+        S(H, 5804, "accept", DITHERS, "Apothecary Dithers", "From Dithers"),
+        S(H, 5804, "do", ARAJ, "Araj the Summoner", "Kill Araj the Summoner in Andorhal and take Araj's Scarab - elite, bring a group"),
+        S(H, 5804, "turnin", DITHERS, "Apothecary Dithers", "Back to Dithers"),
+        S(H, 5511, "accept", DITHERS, "Apothecary Dithers", "From Dithers"),
+        S(H, 5511, "turnin", DITHERS, "Apothecary Dithers", "Hand it in - the Skeleton Key"),
+    },
+})
+for q, t in pairs(ns.DUNGEON_LIST[#ns.DUNGEON_LIST].titles) do
+    if ns.QUEST_NAMES then ns.QUEST_NAMES[q] = ns.QUEST_NAMES[q] or t end
+end
+if ns.QUEST_PREREQS then
+    local P = ns.QUEST_PREREQS
+    P[5097] = P[5097] or { 5092 }; P[5533] = P[5533] or { 5097 }; P[5537] = P[5537] or { 5533 }
+    P[5538] = P[5538] or { 5537 }; P[5801] = P[5801] or { 5538 }; P[5803] = P[5803] or { 5801 }; P[5505] = P[5505] or { 5803 }
+    P[964] = P[964] or { 838 }; P[5514] = P[5514] or { 964 }; P[5802] = P[5802] or { 5514 }
+    P[5804] = P[5804] or { 5802 }; P[5511] = P[5511] or { 5804 }
+end
+-- (levels: Wowhead and comments - Araj is 60 elite; the rest from 50 up)
+if ns.QUEST_LEVELS then
+    local L = ns.QUEST_LEVELS
+    -- (Bartur, from the quest pages: Clear the Way 52, needs 50; All Along
+    -- the Watchtowers 56, needs 50)
+    L[5092] = { 52, 50 }; L[5097] = { 56, 50 }
+    for _, q in ipairs({ 5533, 838 }) do L[q] = L[q] or { 55, 50 } end
+    for _, q in ipairs({ 5537, 964 }) do L[q] = L[q] or { 58, 55 } end
+    for _, q in ipairs({ 5538, 5801, 5803, 5505, 5514, 5802, 5804, 5511 }) do L[q] = L[q] or { 60, 55 } end
+end
+ns.ELITE_WORLD = ns.ELITE_WORLD or {}
+ns.ELITE_WORLD[5803], ns.ELITE_WORLD[5804] = true, true
+-- the people of the chain, for the Target button (by name)
+if ns.NPCS then
+    local function N(key, id, name, at) ns.NPCS[key] = ns.NPCS[key] or { id = id, name = name, map = at.map, x = at.x, y = at.y } end
+    N("n10838", 10838, "Commander Ashlam Valorfist", ASHLAM)
+    N("n11056", 11056, "Alchemist Arbington", ARBINGTON)
+    N("n11057", 11057, "Apothecary Dithers", DITHERS)
+    N("n5411", 5411, "Krinkle Goodsteel", KRINKLE)
+    N("n1852", 1852, "Araj the Summoner", ARAJ)
+end
+end
