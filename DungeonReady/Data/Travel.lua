@@ -72,6 +72,9 @@ ns.PASSES = {
     -- learned in game (Bartur, December 2026)
     { a = 1429, b = 1431, map = 1429, x = 76.6, y = 87.6 },   -- Elwynn Forest - Duskwood
     { a = 1424, b = 1416, map = 1424, x = 30.2, y = 26.5 },   -- Hillsbrad Foothills - Alterac Mountains
+    { a = 1424, b = 1416, map = 1424, x = 46.3, y = 24.9 },   -- Hillsbrad Foothills - Alterac Mountains, east road (walked by Bartur)
+    { a = 1416, b = 1422, map = 1416, x = 80.0, y = 34.0 },   -- Alterac Mountains - Western Plaguelands (walked by Bartur)
+    { a = 1440, b = 1447, map = 1440, x = 97.4, y = 50.7 },   -- Ashenvale - Azshara (walked by Bartur)
     { a = 1424, b = 1425, map = 1424, x = 89.7, y = 25.2 },   -- Hillsbrad Foothills - The Hinterlands
     { a = 1413, b = 1442, map = 1413, x = 34.4, y = 27.2 },   -- The Barrens - Stonetalon Mountains (the road)
     { a = 1432, b = 1418, map = 1432, x = 47.10, y = 82.07 },  -- Loch Modan - Badlands
@@ -87,11 +90,18 @@ ns.PASSES = {
     -- through it is in ns.VIAS below)
     { a = 1448, b = 1450, map = 1448, x = 65.0, y = 8.3, name = "Timbermaw Hold (the tunnel)", -- Felwood - Moonglade
       rep = { id = 576, need = 3, name = "Timbermaw", advice = "Do the Timbermaw extra first?" } },
+    -- the same tunnel goes on to Winterspring (its third way out; walked by
+    -- Bartur, December 2026); from
+    -- Moonglade you go back in through it (Bartur: Moonglade looked like a
+    -- short ride to Everlook)
+    { a = 1448, b = 1452, map = 1448, x = 68.4, y = 5.9, name = "Timbermaw Hold (the tunnel to Winterspring)", -- Felwood - Winterspring
+      rep = { id = 576, need = 3, name = "Timbermaw", advice = "Do the Timbermaw extra first?" } },
 }
 -- zones next to each other with no way over the border on foot (mountains
 -- all along): go round, or fly to the zone itself. Key: low:high uiMap.
 ns.NO_WALK = {
     ["1417:1425"] = true, -- Arathi Highlands - The Hinterlands (Bartur: from Refuge Pointe there is no way)
+    ["1450:1452"] = true, -- Moonglade - Winterspring: only through Timbermaw Hold (from Felwood's side)
 }
 -- places that look like a pass but are not (a fall off a cliff): a pass
 -- learned near one of these is dropped
@@ -620,10 +630,11 @@ ns.FLIGHT_NPCS = {
 ns.FLIGHT_TIMES = {
     -- timed in game by Bartur (Alliance, December 2026), seconds
     ["2>4"] = 79, ["2>5"] = 114, ["2>16"] = 450, ["2>19"] = 245, ["2>45"] = 177, ["4>2"] = 82, ["4>6"] = 325, ["5>2"] = 113,
-    ["5>71"] = 61, ["6>2"] = 210, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172, ["7>2"] = 260, ["7>6"] = 89,
-    ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["14>6"] = 206, ["16>43"] = 73, ["19>45"] = 266, ["32>31"] = 163,
-    ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176, ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256, ["43>14"] = 68, ["45>2"] = 189,
-    ["45>5"] = 150, ["45>3276"] = 281, ["71>5"] = 63, ["71>74"] = 103, ["74>6"] = 94, ["80>37"] = 438, ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
+    ["5>71"] = 61, ["6>2"] = 210, ["6>7"] = 128, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172, ["7>2"] = 260,
+    ["7>6"] = 89, ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["14>6"] = 206, ["16>43"] = 73, ["19>45"] = 266,
+    ["32>31"] = 163, ["32>64"] = 235, ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176, ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256,
+    ["43>14"] = 68, ["45>2"] = 189, ["45>5"] = 150, ["45>3276"] = 281, ["64>65"] = 285, ["66>6"] = 260, ["71>5"] = 63, ["71>74"] = 103,
+    ["74>6"] = 94, ["80>37"] = 438, ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
 }
 
 ns.CAVES = {

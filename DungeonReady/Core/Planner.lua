@@ -544,12 +544,21 @@ end
 -- quests of dungeons you have not chosen (or that are done) that are
 -- complete in your log: their hand-ins are planned anyway
 P.loose = {}
+P.nearLoose = {} -- quests of those dungeons to finish while you are there
+local NEAR_LOOSE = 1500 -- yards
 local function Active(s, locked)
     if not ns.StepVisible(s) or Excluded(s) then return false end
     if P.loose[s.dungeon] and not ns.cdb.selected[s.dungeon.key] then
         -- (not one inside the dungeon: you did not choose to run it - Into the
         -- Depths at the altar in the Sunken Temple sent you in)
-        return s.type == "turnin" and not s.inside and not s.cave and Q.State(s.quest, s.dungeon) == 2
+        if s.type == "turnin" and not s.inside and not s.cave and Q.State(s.quest, s.dungeon) == 2 then return true end
+        -- (a quest of it in your log with its work right here: finish it
+        -- while here - Chillwind Horns at Everlook, after Felnok)
+        if P.nearLoose[s.quest] and not s.inside and not s.cave then
+            if s.type == "accept" then return Q.State(s.quest, s.dungeon) == 0 end
+            return Q.State(s.quest, s.dungeon) >= 1
+        end
+        return false
     end
     if GoalSkip(s) then return false end
     -- (left for later, your choice: "on to Moonglade")
@@ -2024,16 +2033,54 @@ function P:Replan()
         end
     end
     -- hand-ins of quests complete in your log, from dungeons you have not chosen
-    P.loose = {}
+    P.loose, P.nearLoose = {}, {}
     local list = P.Selected()
+    local me = G.PlayerPos and G.PlayerPos()
+    local meZ = me and G.ZoneAt(me)
     for _, d in ipairs(ns.DUNGEON_LIST) do
         if not ns.cdb.selected[d.key] then
+            local add = false
             for _, st in ipairs(d.steps) do
                 if st.type == "turnin" and st.quest and ns.StepVisible(st) and Q.State(st.quest, d) == 2 then
-                    P.loose[d] = true
-                    list[#list + 1] = d
+                    add = true
                     break
                 end
+            end
+            -- a quest of it in your log, all of it out here and close by
+            -- (same zone): finished while you are here - and the next one
+            -- from the same person, if it is just as close
+            if me and not P.CurrentInstance() then
+                local near, far = {}, {}
+                for _, st in ipairs(d.steps) do
+                    local q = st.quest
+                    if q and q > 0 and ns.StepVisible(st) and Q.State(q, d) == 1 then
+                        local p = (st.map and G.Pos(st))
+                        if st.inside or st.cave or not p or p.cont ~= me.cont or G.ZoneAt(p) ~= meZ or G.Dist(me, p) > NEAR_LOOSE then
+                            far[q] = true
+                        else near[q] = true end
+                    end
+                end
+                for q in pairs(near) do
+                    if not far[q] then P.nearLoose[q] = true; add = true end
+                end
+                for _, st in ipairs(d.steps) do
+                    local q = st.quest
+                    if st.type == "accept" and q and ns.StepVisible(st) and Q.State(q, d) == 0 and not Q.IsCompleted(q) then
+                        for _, pre in ipairs(Q.Prereqs(q)) do
+                            if P.nearLoose[pre] then
+                                for _, t in ipairs(d.steps) do
+                                    if t.quest == pre and t.type == "turnin" and t.npcKey and t.npcKey == st.npcKey then
+                                        P.nearLoose[q] = true
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if add then
+                P.loose[d] = true
+                list[#list + 1] = d
             end
         end
     end
@@ -2704,13 +2751,33 @@ function P.Current()
         local isOpen = {}
         for _, e in ipairs(open) do isOpen[e] = true end
         local any = false
+        local sideNext
         for _, e in ipairs(P.side) do
             if not P.EntryDone(e) then
                 any = true
-                if not isOpen[e] then return e, 0 end
+                if not isOpen[e] then sideNext = e break end
             end
         end
         if not any then P.EndSide() end
+        if sideNext then
+            -- (the side trip goes far away, and the plan has work right
+            -- here: that first - Chillwind Horns at Everlook before flying
+            -- to Darnassus for the side trip)
+            local me = G.PlayerPos and G.PlayerPos()
+            local sp = sideNext._pos or (sideNext.map and G.Pos(sideNext))
+            if me and sp and not sideNext.inside and (sp.cont ~= me.cont or G.Dist(me, sp) > LEAVE_FAR) then
+                for i, e in ipairs(P.route) do
+                    if not P.EntryDone(e) then
+                        local rp = e._pos or (e.map and G.Pos(e))
+                        if rp and not e.inside and rp.cont == me.cont and G.ZoneAt(rp) == G.ZoneAt(me) and G.Dist(me, rp) < BEFORE_LEAVE then
+                            return e, i
+                        end
+                        break
+                    end
+                end
+            end
+            return sideNext, 0
+        end
     end
     for i, e in ipairs(P.route) do
         if not P.EntryDone(e) then return e, i end
