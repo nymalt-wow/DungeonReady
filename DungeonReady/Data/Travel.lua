@@ -26,7 +26,7 @@ ns.PORTS = {
     -- comment: Darnassus 30,41 on the west side of the Temple Gardens,
     -- Rut'theran 55,89 on the hill) - the only way down for the flight master
     darn_portal      = { name = "the portal to Rut'theran Village (west side of the Temple Gardens)", map = 1457, x = 30.0, y = 41.0, short = "Rut'theran Village" },
-    rut_portal       = { name = "Rut'theran Village (the portal up to Darnassus)", map = 1438, x = 55.0, y = 89.0, short = "Darnassus" },
+    rut_portal       = { name = "Rut'theran Village (the portal up to Darnassus)", map = 1438, x = 55.9, y = 89.7, short = "Darnassus" }, -- (Bartur stood in it)
     menethil         = { name = "Menethil Harbor docks",                 map = 1437, x = 4.9,  y = 57.0 },
     menethil_south   = { name = "Menethil Harbor south pier (Theramore)", map = 1437, x = 5.0, y = 63.4 },
     theramore        = { name = "Theramore docks",                       map = 1445, x = 71.5, y = 56.3 },
@@ -629,12 +629,13 @@ ns.FLIGHT_NPCS = {
 -- your own measurements replace these
 ns.FLIGHT_TIMES = {
     -- timed in game by Bartur (Alliance, December 2026), seconds
-    ["2>4"] = 79, ["2>5"] = 114, ["2>16"] = 450, ["2>19"] = 245, ["2>45"] = 177, ["4>2"] = 82, ["4>6"] = 325, ["5>2"] = 113,
-    ["5>71"] = 61, ["6>2"] = 210, ["6>7"] = 128, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172, ["7>2"] = 260,
-    ["7>6"] = 89, ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["14>6"] = 206, ["16>43"] = 73, ["19>45"] = 266,
-    ["32>31"] = 163, ["32>64"] = 235, ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176, ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256,
-    ["43>14"] = 68, ["45>2"] = 189, ["45>5"] = 150, ["45>3276"] = 281, ["64>65"] = 285, ["66>6"] = 260, ["71>5"] = 63, ["71>74"] = 103,
-    ["74>6"] = 94, ["80>37"] = 438, ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
+    ["2>4"] = 79, ["2>5"] = 114, ["2>16"] = 450, ["2>19"] = 245, ["2>45"] = 177, ["2>71"] = 157, ["4>2"] = 82, ["4>6"] = 325,
+    ["5>2"] = 113, ["5>71"] = 61, ["6>2"] = 210, ["6>7"] = 128, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172,
+    ["7>2"] = 260, ["7>6"] = 89, ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["12>45"] = 97, ["14>6"] = 206,
+    ["16>43"] = 73, ["19>45"] = 266, ["27>26"] = 85, ["32>31"] = 163, ["32>64"] = 235, ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176,
+    ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256, ["43>14"] = 68, ["45>2"] = 189, ["45>5"] = 150, ["45>3276"] = 281, ["52>65"] = 122,
+    ["64>27"] = 384, ["64>65"] = 285, ["66>6"] = 260, ["71>5"] = 63, ["71>12"] = 122, ["71>74"] = 103, ["74>6"] = 94, ["80>37"] = 438,
+    ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
 }
 
 ns.CAVES = {
@@ -740,4 +741,56 @@ ns.AFTER_ORDER = {
     -- Vyletongue Corruption, Corruption of Earth and Seed - then what is
     -- handed in elsewhere (Seed of Life in Moonglade, Shadowshard Fragments)
     MARA = { 7067, 93404, 7028, 7041, 7029, 7065, 7064, { 7066, 7070, 7068 } },
+}
+
+-- Inns (innkeepers), for "make this inn your home?". Places are about right
+-- (from memory of the classic maps - not checked one by one); the exact place
+-- is learned when you talk to an innkeeper (ns.db.inns).
+-- { faction ("A", "H" or "N"), innkeeper, town, uiMap, x, y }
+ns.INNS = {
+    { "A", "Innkeeper Allison", "Stormwind", 1453, 52.6, 65.7 },
+    { "A", "Innkeeper Firebrew", "Ironforge", 1455, 18.1, 51.4 },
+    { "A", "Innkeeper Saelienne", "Darnassus", 1457, 67.4, 15.6 },
+    { "A", "Innkeeper Farley", "Goldshire", 1429, 43.8, 65.8 },
+    { "A", "Innkeeper Belm", "Kharanos", 1426, 47.4, 52.4 },
+    { "A", "Innkeeper Keldamyr", "Dolanaar", 1438, 55.6, 59.8 },
+    { "A", "Innkeeper Brianna", "Lakeshire", 1433, 26.9, 44.6 },
+    { "A", "Innkeeper Trelayne", "Darkshire", 1431, 74.0, 44.6 }, -- (Bartur talked to her)
+    { "A", "Innkeeper Heather", "Sentinel Hill", 1436, 52.8, 53.6 },
+    { "A", "Innkeeper Hearthstove", "Thelsamar", 1432, 35.5, 48.4 },
+    { "A", "Innkeeper Helbrek", "Menethil Harbor", 1437, 10.7, 60.9 },
+    { "A", "Innkeeper Anderson", "Southshore", 1424, 51.2, 58.9 },
+    { "A", "Innkeeper Thulfram", "Aerie Peak", 1425, 13.9, 41.6 },
+    { "A", "Innkeeper Shaussiy", "Auberdine", 1439, 37.0, 44.1 },
+    { "A", "Innkeeper Kimlya", "Astranaar", 1440, 37.0, 49.2 },
+    { "A", "Innkeeper Faralia", "Stonetalon Peak", 1442, 35.6, 5.8 },
+    { "A", "Innkeeper Lyshaerya", "Nijel's Point", 1443, 66.3, 6.6 },
+    { "A", "Innkeeper Janene", "Theramore", 1445, 66.6, 45.2 },
+    { "A", "Innkeeper Shyria", "Feathermoon", 1444, 31.0, 43.4 },
+    { "N", "Innkeeper Skindle", "Booty Bay", 1434, 27.0, 77.3 },
+    { "N", "Innkeeper Fizzgrimble", "Gadgetzan", 1446, 52.5, 27.9 },
+    { "N", "Innkeeper Wiley", "Ratchet", 1413, 62.0, 39.4 },
+    { "N", "Innkeeper Vizzie", "Everlook", 1452, 61.3, 38.9 },
+    { "N", "Calandrath", "Cenarion Hold", 1451, 51.8, 39.0 },
+    { "N", "Jessica Chambers", "Light's Hope Chapel", 1423, 81.6, 58.1 },
+    { "H", "Innkeeper Gryshka", "Orgrimmar", 1454, 54.0, 68.6 },
+    { "H", "Innkeeper Norman", "Undercity", 1458, 67.7, 37.9 },
+    { "H", "Innkeeper Pala", "Thunder Bluff", 1456, 45.8, 64.6 },
+    { "H", "Innkeeper Boorand Plainswind", "The Crossroads", 1413, 52.0, 29.9 },
+    { "H", "Innkeeper Renfrew", "Brill", 1420, 61.7, 52.0 },
+    { "H", "Innkeeper Grosk", "Razor Hill", 1411, 51.5, 41.6 },
+    { "H", "Innkeeper Kauth", "Bloodhoof Village", 1412, 46.6, 61.1 },
+    { "H", "Innkeeper Shay", "Tarren Mill", 1424, 62.8, 19.0 },
+    { "H", "Innkeeper Adegwa", "Hammerfall", 1417, 73.9, 32.5 },
+    { "H", "Innkeeper Karakul", "Stonard", 1435, 45.1, 56.7 },
+    { "H", "Innkeeper Thulbek", "Grom'gol", 1434, 31.5, 29.8 },
+    { "H", "Innkeeper Bates", "The Sepulcher", 1421, 43.2, 41.3 },
+    { "H", "Innkeeper Kaylisk", "Splintertree Post", 1440, 73.9, 60.6 },
+    { "H", "Innkeeper Jayka", "Sun Rock Retreat", 1442, 47.5, 62.1 },
+    { "H", "Innkeeper Sikewa", "Shadowprey Village", 1443, 24.1, 68.2 },
+    { "H", "Innkeeper Greul", "Camp Mojache", 1444, 74.8, 45.1 },
+    { "H", "Innkeeper Harm", "Brackenwall Village", 1445, 36.4, 32.3 },
+    { "H", "Innkeeper Abeqwa", "Freewind Post", 1441, 46.0, 51.6 },
+    { "H", "Innkeeper Byula", "Camp Taurajo", 1413, 45.6, 59.0 },
+    { "H", "Lard", "Revantusk Village", 1425, 78.1, 81.3 },
 }

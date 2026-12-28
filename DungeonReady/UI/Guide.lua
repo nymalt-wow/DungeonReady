@@ -2255,7 +2255,17 @@ function GD:SpotTarget(e)
     if not (e and e.spots and e.map) then return end
     local me = G.PlayerPos()
     local center = me and G.Pos({ map = e.map, x = e.x, y = e.y })
-    if not (center and me.cont == center.cont) or G.Dist(me, center) > SPOT_NEAR then return end
+    if not (center and me.cont == center.cont) then return end
+    -- (close to any of the spots, not just the first: Chillwind Chimaeras
+    -- all over Winterspring - the step's own place is only one of them)
+    local near = G.Dist(me, center) <= SPOT_NEAR
+    if not near then
+        for _, sp in ipairs(e.spots) do
+            local p = G.Pos({ map = e.map, x = sp[1], y = sp[2] })
+            if p and G.Dist(me, p) <= SPOT_NEAR then near = true break end
+        end
+    end
+    if not near then return end
     local v = visited[e.uid] or {}
     visited[e.uid] = v
     -- which spots are underground (in a cave)

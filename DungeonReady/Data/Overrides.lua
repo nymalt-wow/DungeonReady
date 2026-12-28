@@ -608,6 +608,22 @@ function ns.ApplyOverrides()
     for _, d in ipairs(ns.DUNGEON_LIST) do
         for _, st in ipairs(d.steps or {}) do InBRM(st) end
     end
+    -- spread-out objectives: the spots are one camp, the area is all of it -
+    -- add the other places too, so the arrow takes you to the nearest
+    -- (Chillwind Horns: the chimaeras south of Everlook as well as north)
+    for _, d in ipairs(ns.DUNGEON_LIST) do
+        for _, st in ipairs(d.steps or {}) do
+            if st.spots and st.area and #st.area > 0 then
+                for _, a in ipairs(st.area) do
+                    local close = false
+                    for _, sp in ipairs(st.spots) do
+                        if math.abs(sp[1] - a[1]) < 3 and math.abs(sp[2] - a[2]) < 3 then close = true break end
+                    end
+                    if not close then st.spots[#st.spots + 1] = { a[1], a[2] } end
+                end
+            end
+        end
+    end
     for _, n in pairs(ns.NPCS or {}) do InBRM(n) end
     -- Overmaster Pyron walks the corridor in front of the Blackrock Depths
     -- door (Bartur stood there: Burning Steppes 26.2, 23.3 - the data had

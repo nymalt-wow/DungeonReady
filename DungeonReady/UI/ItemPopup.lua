@@ -1135,11 +1135,13 @@ function IP:Init()
         C_Timer.NewTicker(3, function() ns.Safe("run ready", IP.RunTick) end)
         C_Timer.NewTicker(5, function() ns.Safe("same trip", IP.PairTick) end)
         C_Timer.NewTicker(3, function() ns.Safe("leave check", IP.LeaveTick) end)
+        C_Timer.NewTicker(5, function() ns.Safe("inn check", IP.InnTick) end)
         C_Timer.NewTicker(1, function() ns.Safe("boss alert", IP.AlertWatch); ns.Safe("boss alert", IP.AlertTick) end)
         C_Timer.NewTicker(2, function() ns.Safe("overview", IP.OverviewUpdate) end)
     end
     ns:On("UPDATE_FACTION", function() ns.Safe("rep window", IP.RepUpdate) end)
     ns:On("BAG_UPDATE_DELAYED", function() ns.Safe("boss alert", IP.AlertBags) end)
+    ns:On("GOSSIP_SHOW", function() ns.Safe("learn inn", ns.Travel.LearnInn) end)
     -- (the combat log is closed to addons on this client: a boss fight that
     -- ends won, or a dead boss in your target or the boss frames)
     ns:On("ENCOUNTER_END", function(_, name, _, _, success)
@@ -1710,6 +1712,66 @@ function IP.AlertBags()
         if a.item and (ns.Try(GetItemCount, a.item) or 0) > 0 then AlertDue(a) end
     end
     IP.AlertTick()
+end
+
+-- Near an inn on the way (landed in a town, riding through): would your
+-- hearthstone be better set here? The trip ahead is worked out with the
+-- hearthstone where it is and with it here - used when it saves the most,
+-- again when it is ready. Asked when it saves 3 minutes or more; once an
+-- hour per inn.
+local INN_NEAR, INN_SAVE, INN_AGAIN = 250, 180, 3600
+function IP.InnTick()
+    if InCombatLockdown() or (ask and ask:IsShown()) then return end
+    if UnitOnTaxi and UnitOnTaxi("player") then return end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return end
+    if ns.Planner.CurrentInstance() or not ns.db.useHearth then return end
+    local T, G = ns.Travel, ns.Geo
+    local me = G.PlayerPos and G.PlayerPos()
+    if not me then return end
+    local inn, innD
+    for _, x in ipairs(T.Inns()) do
+        local p = G.Pos(x)
+        local d = p and p.cont == me.cont and G.Dist(me, p)
+        if d and d < INN_NEAR and (not innD or d < innD) then inn, innD = x, d end
+    end
+    if not inn then return end
+    ns.cdb.innAsked = ns.cdb.innAsked or {}
+    local now0 = (time and time()) or (GetServerTime and GetServerTime()) or GetTime()
+    local last = ns.cdb.innAsked[inn.name]
+    if last and now0 - last < INN_AGAIN then return end
+    ns.cdb.innAsked[inn.name] = now0
+    local bind = T.Bind()
+    local here = G.Pos(inn)
+    if bind and G.Pos(bind) and G.Dist(G.Pos(bind), here) < 200 then return end -- your home already
+    -- the stops ahead
+    local stops = {}
+    local P = ns.Planner
+    for _, list in ipairs({ P.side or {}, P.route or {} }) do
+        for _, n in ipairs(list) do
+            if not P.EntryDone(n) and not n.inside and n._pos then
+                local q = n._pos
+                q.name = q.name or ns.QuestTitle(n.quest) or n.where
+                stops[#stops + 1] = q
+            end
+        end
+    end
+    if #stops < 2 then return end
+    local now = T.TripWithBind(bind, stops)
+    local new = { name = inn.town, map = inn.map, x = inn.x, y = inn.y }
+    local with, used = T.TripWithBind(new, stops)
+    if not (now and with) then return end
+    local detour = 2 * innD / 7 + 20 -- to the innkeeper and back, and the talk
+    local save = now - with - detour
+    if save < INN_SAVE or not used or #used == 0 then return end
+    local names = {}
+    for i, u in ipairs(used) do if i <= 2 then names[#names + 1] = u end end
+    IP.Ask(("Make %s your home?"):format(inn.town or inn.name),
+        ("Your hearthstone set at %s here saves about |cffffd200%d min|r on the trip ahead - you hearth back here (for %s) instead of riding or flying.\n\n|cff9d9d9dWorked out with the hearthstone's cooldown. Your home now: %s.|r"):format(
+            inn.name, math.floor(save / 60 + 0.5), table.concat(names, ", "), bind and bind.name or "not known"), {
+        { title = "Show me the innkeeper", sub = inn.name .. (inn.learned and "" or " - about here"),
+          fn = function() ns.Waypoint.Set(inn.map, inn.x, inn.y, inn.name, true, 10) end },
+        { title = "No thanks", sub = "Not asked again for this inn for an hour.", close = true, fn = function() end },
+    })
 end
 
 function IP.RunTick()

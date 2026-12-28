@@ -471,6 +471,91 @@ function T.HearthReady()
     return start == 0 or (start + duration - GetTime()) <= 30
 end
 
+-- seconds until the hearthstone is ready (0: ready; nil: none in your bags)
+function T.HearthLeft()
+    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+    local ok, n = pcall(count, HEARTHSTONE)
+    if not ok or not n or n == 0 then return end
+    local cd = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+    local ok2, start, duration = pcall(cd, HEARTHSTONE)
+    if not ok2 or not start or start == 0 then return 0 end
+    if duration and duration > 60 then ns.db.hearthCd = duration end
+    return math.max(0, start + duration - GetTime())
+end
+
+-- Inns: the list (Data/Travel.lua) and the places learned when you talk to
+-- an innkeeper. { name, town, map, x, y }
+function T.Inns()
+    local fac = ns.PlayerFaction and ns.PlayerFaction()
+    local me = fac == "Horde" and "H" or "A"
+    local out, seen = {}, {}
+    for name, p in pairs(ns.db.inns or {}) do
+        out[#out + 1] = { name = name, town = p.town, map = p.map, x = p.x, y = p.y, learned = true }
+        seen[name] = true
+    end
+    for _, r in ipairs(ns.INNS or {}) do
+        if (r[1] == me or r[1] == "N") and not seen[r[2]] then
+            out[#out + 1] = { name = r[2], town = r[3], map = r[4], x = r[5], y = r[6] }
+        end
+    end
+    return out
+end
+
+-- an innkeeper you talk to: remember where (the list is only about right)
+function T.LearnInn()
+    local name = UnitName and UnitName("npc")
+    if not name or ns.Secret(name) then return end
+    local isInn = false
+    for _, r in ipairs(ns.INNS or {}) do if r[2] == name then isInn = true end end
+    if not isInn and not (C_GossipInfo and C_GossipInfo.GetOptions) then return end
+    if not isInn then
+        for _, o in ipairs(C_GossipInfo.GetOptions() or {}) do
+            if o.icon == 132052 or (o.type and tostring(o.type):lower() == "binder") then isInn = true end
+        end
+    end
+    if not isInn then return end
+    local map, x, y = G.Player()
+    if not map then return end
+    ns.db.inns = ns.db.inns or {}
+    local town = G.ZoneName(map)
+    for _, r in ipairs(ns.INNS or {}) do if r[2] == name then town = r[3] end end
+    ns.db.inns[name] = { town = town, map = map, x = x, y = y }
+end
+
+-- how long the next part of the trip takes with this hearthstone place (the
+-- hearthstone used where it saves the most, again when it is ready) - to
+-- see whether binding somewhere else pays
+local SIM_STEPS = 12
+function T.TripWithBind(bind, stops)
+    local left = T.HearthLeft()
+    if not left then return end
+    local cd = ns.db.hearthCd or 3600
+    local me = G.PlayerPos and G.PlayerPos()
+    if not me then return end
+    local t, at, used = 0, me, {}
+    T._simBind = bind
+    local ok, err = pcall(function()
+        local n = 0
+        for _, p in ipairs(stops) do
+            if n >= SIM_STEPS then break end
+            if G.Dist(at, p) > 60 or p.cont ~= at.cont then
+                n = n + 1
+                T._simHearth = t >= left
+                local legs, total = T.Route(at, p, p.name)
+                if not total then break end
+                for _, l in ipairs(legs or {}) do
+                    if l.kind == "hearth" then left = t + cd; used[#used + 1] = p.name or "?" end
+                end
+                t = t + total
+                at = p
+            end
+        end
+    end)
+    T._simBind, T._simHearth = nil, nil
+    if not ok then error(err) end
+    return t, used
+end
+
 ----------------------------------------------------------------------
 -- Init
 ----------------------------------------------------------------------
@@ -1058,10 +1143,12 @@ local function RouteCore(from, to, toName, avoid)
     for _, f in ipairs(flights) do f.isFlight = true; nodes[#nodes + 1] = f end
     local ports, portByKey = PortsAsNodes()
     for _, p in ipairs(ports) do nodes[#nodes + 1] = p end
-    local bind = T.Bind()
+    local bind = T._simBind or T.Bind()
     -- (not when you said no to it a little while ago: you ride instead)
     local declined = T.hearthDeclined and (GetTime() - T.hearthDeclined) < HEARTH_NO_FOR
-    local bindPos = bind and T.HearthReady() and not declined and G.Pos(bind)
+    local ready
+    if T._simHearth ~= nil then ready = T._simHearth else ready = T.HearthReady() end
+    local bindPos = bind and ready and not declined and G.Pos(bind)
     if bindPos then bindPos.name = bind.name; nodes[#nodes + 1] = bindPos end
     -- passes between zones, and the cave mouth when the target is in a cave
     local passPairs = {}
