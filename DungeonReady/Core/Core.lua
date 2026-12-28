@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.271"
+ns.VERSION = "0.11.274"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -336,6 +336,9 @@ end
 function ns.Entrance(d)
     local seed = d and ns.PORTALS and ns.PORTALS[d.key]
     local p = d and ns.db and ns.db.portals and ns.db.portals[d.key]
+    -- (a written door wins: the place learned deep under it is not one the
+    -- arrow can take you to - the Temple of Atal'Hakkar)
+    if seed and seed.door then return seed end
     if p and p.map and p.x then
         -- learned before we knew it was under ground: take that from the written one
         if p.cave == nil and seed and seed.cave and p.map == seed.map
@@ -402,6 +405,13 @@ SlashCmdList.DUNGEONREADY = function(msg)
         if ns.Picker then ns.Picker:Toggle() end
     elseif msg == "guide" then
         if ns.Guide then ns.Guide:Toggle() end
+    elseif msg == "way" then
+        -- the way through the dungeon you are in (or the first chosen one)
+        local d = ns.Planner.CurrentInstance and ns.Planner.CurrentInstance()
+        if not d then
+            for _, x in ipairs(ns.Planner.Selected()) do if ns.RUN_WAY and ns.RUN_WAY[x.key] then d = x break end end
+        end
+        ns.ItemPopup.ShowWay(d)
     elseif msg == "next" then
         if ns.Guide then ns.Guide:MarkCurrent(true) end
     elseif msg:match("^why %d+") then

@@ -57,6 +57,16 @@ local function StepTip(e)
         local talk = "Go through the whole talk (talk again after taking a quest) - the guide picks the answers for you (hold Shift to choose yourself)."
         tip = tip and (tip .. "\n" .. talk) or talk
     end
+    -- an NPC that is hard to find (Mathias Shaw upstairs)
+    if e.npcKey and ns.NPC_TIPS and ns.NPC_TIPS[e.npcKey] then
+        local w = ns.NPC_TIPS[e.npcKey]
+        if not (tip and tip:find(w, 1, true)) then tip = tip and (tip .. "\n" .. w) or w end
+    end
+    -- the way from the door to the portal (the Temple of Atal'Hakkar)
+    if e.type == "enter" and e.dungeon and ns.ENTER_WAY and ns.ENTER_WAY[e.dungeon.key] then
+        local w = ns.ENTER_WAY[e.dungeon.key]
+        tip = tip and (tip .. "\n" .. w) or w
+    end
     if e.factionTip then
         local ft = e.factionTip[ns.PlayerFaction() or ""]
         if ft then tip = tip and (tip .. "\n" .. ft) or ft end

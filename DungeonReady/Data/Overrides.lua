@@ -636,6 +636,16 @@ function ns.ApplyOverrides()
     -- Watch Yer Back (Alcaz Prison): Sully walks out of the inn after Our Man
     -- in Theramore - the one to talk to is out by the arrow; a Sully shows
     -- up in the inn again, but that is not him (Bartur, December 2026)
+    for _, st in ipairs(ns.dungeons.DM and ns.dungeons.DM.steps or {}) do
+        -- The Defias Brotherhood: the Defias Traitor is an escort - one at a time
+        if st.quest == 155 and st.type == "accept" then
+            st.tip = "He waits at Sentinel Hill and walks you to the Defias hideout in Moonbrook - keep him alive on the way.\nNot there? Someone is walking him now. He is back at Sentinel Hill as soon as they are done: about 4 minutes if no one stops them, up to about 10 with fights. Wait by the tower - or ask to join their group: with the quest and close by, you get it too."
+        end
+        if st.quest == 155 and st.type == "do" then
+            st.text = "Walk the Defias Traitor to Moonbrook"
+            st.tip = "Keep him alive on the way."
+        end
+    end
     for _, st in ipairs(ns.dungeons.ALCAZ and ns.dungeons.ALCAZ.steps or {}) do
         if st.quest == 95196 and (st.type == "do" or st.type == "turnin") then
             st.tip = "Sully walks out of the inn after Our Man in Theramore - meet him out by the graveyard, where the arrow points (63.5, 42.3). A Sully shows up in the inn again, but that one is not for this quest."

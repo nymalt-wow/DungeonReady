@@ -118,6 +118,9 @@ ns.PORTALS = {
     ULDA = { map = 1418, x = 35.2, y = 10.3, cave = true }, -- deep in the dig cave, Badlands
     THANES = { map = 1455, x = 27.48, y = 48.01 },            -- in the tunnel under Ironforge
     ZF = { map = 1446, x = 38.7, y = 19.9 },                  -- walked in (Bartur, December 2026)
+    -- the door of the temple out in the Pool of Tears (Bartur: 69.9, 54.3);
+    -- the portal itself is deep under it - see ns.ENTER_WAY
+    ST = { map = 1435, x = 69.9, y = 54.3, door = true },
 }
 
 -- Way points to places you cannot walk straight to (down in a tunnel under a
@@ -793,4 +796,33 @@ ns.INNS = {
     { "H", "Innkeeper Abeqwa", "Freewind Post", 1441, 46.0, 51.6 },
     { "H", "Innkeeper Byula", "Camp Taurajo", 1413, 45.6, 59.0 },
     { "H", "Lard", "Revantusk Village", 1425, 78.1, 81.3 },
+}
+
+-- the way from the door to the portal, where it is not just "walk in": shown
+-- with the step "Enter ..." (in our own words)
+ns.ENTER_WAY = {
+    ST = "The door is the temple out in the middle of the Pool of Tears - swim out to it.\n"
+      .. "1. Down the stairs to the water, swim over the flooded room and follow the halls in.\n"
+      .. "2. At the crossing go left, through the door with the mask (Den of the Caller) - not the one with the stone tablets.\n"
+      .. "3. Down the hall to the Hall of Bones, drop one level - the green portal.",
+}
+
+-- the way through a dungeon, in the order that works (shown once when you
+-- come in, and kept in the step's tip)
+ns.RUN_WAY = {
+    ST = {
+        "Right after the portal, take the far right hall down to the Pit of Refuse: clear the ring and the six small platforms first.",
+        "Statues in this order (north up on the minimap): south, north, south-west, south-east, north-west, north-east - then Atal'alarion in the pit (and the Idol of Hakkar for Secret of the Circle).",
+        "Back up by the portal, the middle-left hall up to the balconies: all the way round, kill the six trolls (Gasher, Loro, Hukku, Zolo, Mijan, Zul'Lor) - the green wall in front of Jammal'an drops.",
+        "Jump down into the big middle hall and kill EVERY dragon and dragonkin there - left alive, they all join in at the Shade of Eranikus.",
+        "Lair of the Chosen (across from the Hakkar hall): pull the trolls out, Ogom first, then Jammal'an - stop his heals; run from the ghosts.",
+        "Dreamscythe and Weaver fly in the middle hall: backs to a wall, so no one is knocked into the hole. The Egg of Hakkar or Yeh'kinya's Scroll: the west hall to the Avatar.",
+        "South hall: Morphaz and Hazzas, then check no small dragons are left; then the Shade of Eranikus in the Chamber of the Dreamer (he puts the tank to sleep for about 15 s). The Essence Font is at the back.",
+    },
+}
+
+-- where an NPC stands that is hard to find from the map (shown with every
+-- step at them)
+ns.NPC_TIPS = {
+    n332 = "Master Mathias Shaw is upstairs in the SI:7 house in Old Town - up the stairs to the floor above the ground floor.",
 }

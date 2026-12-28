@@ -1136,6 +1136,7 @@ function IP:Init()
         C_Timer.NewTicker(5, function() ns.Safe("same trip", IP.PairTick) end)
         C_Timer.NewTicker(3, function() ns.Safe("leave check", IP.LeaveTick) end)
         C_Timer.NewTicker(5, function() ns.Safe("inn check", IP.InnTick) end)
+        C_Timer.NewTicker(2, function() ns.Safe("run way", IP.RunWayTick) end)
         C_Timer.NewTicker(1, function() ns.Safe("boss alert", IP.AlertWatch); ns.Safe("boss alert", IP.AlertTick) end)
         C_Timer.NewTicker(2, function() ns.Safe("overview", IP.OverviewUpdate) end)
     end
@@ -1774,6 +1775,29 @@ function IP.InnTick()
     })
 end
 
+-- the way through a dungeon, once when you come in (ns.RUN_WAY)
+local wayShown = {}
+function IP.RunWayTick()
+    local d = ns.Planner.CurrentInstance and ns.Planner.CurrentInstance()
+    if not d then wipe(wayShown) return end
+    local way = ns.RUN_WAY and ns.RUN_WAY[d.key]
+    if not way or wayShown[d.key] or InCombatLockdown() or (ask and ask:IsShown()) then return end
+    wayShown[d.key] = true
+    IP.ShowWay(d, true)
+end
+-- the way through a dungeon again (the Overview, /dr way)
+function IP.ShowWay(d, toChat)
+    d = d or (ns.Planner.CurrentInstance and ns.Planner.CurrentInstance())
+    local way = d and ns.RUN_WAY and ns.RUN_WAY[d.key]
+    if not way then ns.Print("no written way through %s yet.", d and d.name or "this place") return end
+    local lines = {}
+    for i, l in ipairs(way) do lines[#lines + 1] = ("%d. %s"):format(i, l) end
+    IP.Ask("The way through " .. d.name, table.concat(lines, "\n") .. "\n\n|cff9d9d9dAgain: the Overview, or /dr way|r", {
+        { title = "OK", close = true, fn = function() end },
+    })
+    if toChat then for i, l in ipairs(way) do ns.Print("%d. %s", i, l) end end
+end
+
 function IP.RunTick()
     if InCombatLockdown() or ns.Planner.CurrentInstance() or (ask and ask:IsShown()) then return end
     ns.cdb.runAsk = ns.cdb.runAsk or {}
@@ -1828,7 +1852,8 @@ local function OvRow(i)
     r.left:SetJustifyH("LEFT")
     r.left:SetWordWrap(false)
     r:SetScript("OnClick", function(self)
-        if self.help then
+        if self.way then IP.ShowWay(self.way)
+        elseif self.help then
             local q, d = self.help.q, self.help.d
             local title = ns.QuestTitle(q, d) or "?"
             IP.Ask("Do " .. title .. " now?", ("%s is for a higher level than you. With help - a group - you can do it now.\n\n|cff9d9d9dThe rest of its chain comes along. The level the game asks for still counts.|r"):format(title), {
@@ -1969,7 +1994,7 @@ function IP.OverviewUpdate()
             r.left:SetPoint("RIGHT", r, "RIGHT", -(rw + 8), 0)
             r.left:SetText(left)
             r.run, r.open, r.choose, r.tip = opts.run, opts.open, opts.choose, opts.tip
-            r.help = opts.help
+            r.help, r.way = opts.help, opts.way
             if opts.help then r.tip = { "Do it now?", "Click if you have help (a group) for it - it comes into the plan now, with the rest of its chain." } end
             r:Show()
             y = y - 15
@@ -2073,6 +2098,9 @@ function IP.OverviewUpdate()
                                     { indent = 24, help = { q = x.q, d = d } })
                             end
                         end
+                    end
+                    if ns.RUN_WAY and ns.RUN_WAY[d.key] then
+                        Row(GOLD .. "> The way through|r" .. GREY .. " - the order to take it in|r", nil, nil, { indent = 12, way = d })
                     end
                     if (e.state == "ready" or e.state == "waitlevel" or begun) and not d.extra and ns.cdb.runNow ~= d.key then
                         Row(GOLD .. "> Go in now|r" .. (e.state == "waitlevel" and (GREY .. " (leaves the later ones out)|r") or ""), nil, nil,
