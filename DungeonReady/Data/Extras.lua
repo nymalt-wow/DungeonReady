@@ -260,8 +260,23 @@ ns.REP_TRACK.TIMBERMAW = {
     show = { 3, 4, 5 },
     quests = { { 8460, 150 }, { 8462, 25 }, { 8461, 150 }, { 8465, 25 }, { 8464, 150 } },
     -- what you carry that can be handed in: per so many, so much
-    turnIn = { { item = 21377, per = 5, rep = 50, name = "Deadwood Headdress Feathers", short = "Feathers", at = "Grazle or Nafien" },
-               { item = 21383, per = 5, rep = 50, name = "Winterfall Spirit Beads", short = "Beads", at = "Salfa" } },
+    turnIn = { { item = 21377, per = 5, rep = 50, name = "Deadwood Headdress Feathers", short = "Feathers", at = "Grazle or Nafien",
+                 places = { { "Grazle", 1448, 51.0, 85.0 }, { "Nafien", 1448, 64.8, 8.2 } } },
+               { item = 21383, per = 5, rep = 50, name = "Winterfall Spirit Beads", short = "Beads", at = "Salfa",
+                 places = { { "Salfa", 1452, 27.8, 34.6 } } } },
+    -- ritual totems (drops): one-time hand-ins to Kernda inside the tunnel,
+    -- only from Neutral (Wowhead / classicdb / Forever guides)
+    totems = { { item = 20741, quest = 8470, rep = 150, name = "Deadwood Ritual Totem" },
+               { item = 20742, quest = 8471, rep = 150, name = "Winterfall Ritual Totem" } },
+    totemAt = 4, totemPlace = { "Kernda, in the middle of the tunnel", 1448, 65.6, 3.2 },
+    -- where to farm (the Deadwood camps and Winterfall Village, as in the
+    -- quests above). Feathers drop most in Felpaw Village (guides)
+    farm = { { "Deadwood - Felpaw Village (north Felwood)", 1448, 61.5, 10.5 },
+             { "Deadwood - camp south of the Emerald Sanctuary", 1448, 48.5, 88.5 },
+             { "Winterfall - Winterfall Village (Winterspring)", 1452, 67.5, 36.0 } },
+    -- (kills: guides say they stop at Honored or at Revered - not tested on
+    -- Forever. The measured pace shows it: no rep from kills, no time)
+    killCapNote = { at = 6, text = "Kills may stop giving rep at Honored or Revered (not confirmed on Forever) - feathers and beads always count." },
 }
 
 ----------------------------------------------------------------------
@@ -362,10 +377,23 @@ local TOWERS = { map = 1422, x = 43.2, y = 67.6 }   -- Andorhal, in the middle o
 local ANDORHAL = { map = 1422, x = 44.5, y = 67.5 }
 local PLUME = { map = 1449, x = 48.0, y = 48.0 }    -- top of Fire Plume Ridge, north shore of the lava
 local ARAJ = { map = 1422, x = 45.4, y = 69.0 }     -- Andorhal, east of the big town hall
+-- auction houses and the mailbox for the Thorium Bars. ROUGH places (not
+-- checked in game): the addon learns the real spot when you open the
+-- auction house or a mailbox there (ns.db.auctions / ns.db.mailboxes)
+local AH_GADGETZAN = { map = 1446, x = 51.6, y = 27.6 }
+local AH_IF = { map = 1455, x = 24.2, y = 74.5 }
+local AH_SW = { map = 1453, x = 61.0, y = 71.0 }
+local AH_ORG = { map = 1454, x = 55.5, y = 62.5 }
+local MAIL_GADGETZAN = { map = 1446, x = 52.4, y = 28.4 }
+local THORIUM = { id = 12359, n = 2 }
 local function S(fac, q, t, at, where, text, extra)
     local s = { faction = fac, quest = q, type = t, map = at.map, x = at.x, y = at.y, where = where, text = text }
     for k, v in pairs(extra or {}) do s[k] = v end
     return s
+end
+local function Buy(fac, opt, at, where, text, q)
+    return S(fac, q, "do", at, where, text, { buyOpt = opt, buyFor = q, itemNeed = THORIUM, rough = true,
+        tip = "Done by itself when you have 2 Thorium Bars. The place is rough - the addon learns it when you open the auction house / mailbox." })
 end
 table.insert(ns.DUNGEON_LIST, {
     key = "SCHOLOKEY",
@@ -395,7 +423,8 @@ table.insert(ns.DUNGEON_LIST, {
         S(A, 5092, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Back to Ashlam Valorfist"),
         S(A, 5097, "accept", ASHLAM, "Commander Ashlam Valorfist", "From Ashlam - you get the Beacon Torch"),
         S(A, 5097, "do", TOWERS, "Andorhal towers", "Use the Beacon Torch in the doorway of each of the four towers in Andorhal",
-          { tip = "The towers (from Wowhead comments): about 40, 71 - 42, 66 - 44, 63 - 46, 70. Stand in or right by the door." }),
+          { tip = "The four towers: 40, 71 - 42, 66 - 44, 63 - 47, 71. Stand in or right by the door. The arrow takes you to the nearest one you have not been to.",
+            spots = { { 40, 71, obj = 1 }, { 42, 66, obj = 2 }, { 44, 63, obj = 3 }, { 47, 71, obj = 4 } } }),
         S(A, 5097, "turnin", ASHLAM, "Commander Ashlam Valorfist", "Back to Ashlam with the torch"),
         S(A, 5533, "accept", ASHLAM, "Commander Ashlam Valorfist", "Scholomance - from Ashlam"),
         S(A, 5533, "turnin", ARBINGTON, "Alchemist Arbington", "Alchemist Arbington, right by him"),
@@ -403,10 +432,15 @@ table.insert(ns.DUNGEON_LIST, {
         S(A, 5537, "do", ANDORHAL, "Andorhal", "Collect 15 Skeletal Fragments from the skeletons in Western Plaguelands - Andorhal has plenty"),
         S(A, 5537, "turnin", ARBINGTON, "Alchemist Arbington", "Back to Arbington"),
         S(A, 5538, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington - he gives you the Imbued Skeletal Fragments"),
-        S(A, 5538, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold"),
-        S(A, 5801, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold", { tip = "Bring 2 Thorium Bars (the auction house) for the forge." }),
+        -- (2 Thorium Bars for Fire Plume Forged: where you chose to get them)
+        Buy(A, "if", AH_IF, "Ironforge auction house", "Buy 2 Thorium Bars at the auction house in Ironforge", 5801),
+        Buy(A, "sw", AH_SW, "Stormwind auction house", "Buy 2 Thorium Bars at the auction house in Stormwind", 5801),
+        S(A, 5538, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold", { gold = 15 }),
+        S(A, 5801, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold"),
+        Buy(A, "gadgetzan", AH_GADGETZAN, "Gadgetzan auction house", "Buy 2 Thorium Bars at the auction house in Gadgetzan (next to Krinkle)", 5801),
+        Buy(A, "mail", MAIL_GADGETZAN, "Gadgetzan mailbox", "Pick up the 2 Thorium Bars your alt sent - the mailbox in Gadgetzan", 5801),
         S(A, 5801, "do", PLUME, "Fire Plume Ridge", "Up on Fire Plume Ridge: use the mold at the north shore of the lava lake (with 2 Thorium Bars) - the Unfinished Skeleton Key",
-          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake." }),
+          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake.", needItem = THORIUM, noFight = true }),
         S(A, 5801, "turnin", ARBINGTON, "Alchemist Arbington", "Back to Arbington at Chillwind Camp"),
         S(A, 5803, "accept", ARBINGTON, "Alchemist Arbington", "From Arbington"),
         S(A, 5803, "do", ARAJ, "Araj the Summoner", "Kill Araj the Summoner in Andorhal and take Araj's Scarab - elite, bring a group"),
@@ -420,10 +454,13 @@ table.insert(ns.DUNGEON_LIST, {
         S(H, 964, "do", ANDORHAL, "Andorhal", "Collect 15 Skeletal Fragments from the skeletons in Western Plaguelands - Andorhal has plenty"),
         S(H, 964, "turnin", DITHERS, "Apothecary Dithers", "Back to Dithers"),
         S(H, 5514, "accept", DITHERS, "Apothecary Dithers", "From Dithers - the Imbued Skeletal Fragments"),
-        S(H, 5514, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold"),
-        S(H, 5802, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold", { tip = "Bring 2 Thorium Bars (the auction house) for the forge." }),
+        Buy(H, "org", AH_ORG, "Orgrimmar auction house", "Buy 2 Thorium Bars at the auction house in Orgrimmar", 5802),
+        S(H, 5514, "turnin", KRINKLE, "Krinkle Goodsteel", "Krinkle Goodsteel in Gadgetzan - bring the fragments and 15 gold", { gold = 15 }),
+        S(H, 5802, "accept", KRINKLE, "Krinkle Goodsteel", "From Krinkle - the Skeleton Key Mold"),
+        Buy(H, "gadgetzan", AH_GADGETZAN, "Gadgetzan auction house", "Buy 2 Thorium Bars at the auction house in Gadgetzan (next to Krinkle)", 5802),
+        Buy(H, "mail", MAIL_GADGETZAN, "Gadgetzan mailbox", "Pick up the 2 Thorium Bars your alt sent - the mailbox in Gadgetzan", 5802),
         S(H, 5802, "do", PLUME, "Fire Plume Ridge", "Up on Fire Plume Ridge: use the mold at the north shore of the lava lake (with 2 Thorium Bars) - the Unfinished Skeleton Key",
-          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake." }),
+          { tip = "The way up is the bridge on the north side, about 52, 42. Mind the elite Blazerunner by the lake.", needItem = THORIUM, noFight = true }),
         S(H, 5802, "turnin", DITHERS, "Apothecary Dithers", "Back to Dithers at the Bulwark"),
         S(H, 5804, "accept", DITHERS, "Apothecary Dithers", "From Dithers"),
         S(H, 5804, "do", ARAJ, "Araj the Summoner", "Kill Araj the Summoner in Andorhal and take Araj's Scarab - elite, bring a group"),
@@ -435,6 +472,20 @@ table.insert(ns.DUNGEON_LIST, {
 for q, t in pairs(ns.DUNGEON_LIST[#ns.DUNGEON_LIST].titles) do
     if ns.QUEST_NAMES then ns.QUEST_NAMES[q] = ns.QUEST_NAMES[q] or t end
 end
+-- things to buy for a quest: asked once you have the quest before it
+-- (Mold Rhymes With...), how you get them - the steps above follow it
+ns.BUY_NEEDS = ns.BUY_NEEDS or {}
+ns.BUY_NEEDS[5801] = { item = 12359, count = 2, name = "Thorium Bar", after = 5538, forName = "Fire Plume Forged", faction = A,
+    options = { { "gadgetzan", AH_GADGETZAN, "Buy them in Gadgetzan (on the way)", "Neutral auction house next to Krinkle - often fewer and dearer, but no detour" },
+                { "if", AH_IF, "Buy them in Ironforge first", "Bigger auction house - a stop before you fly south" },
+                { "sw", AH_SW, "Buy them in Stormwind first", "Bigger auction house - a stop before you fly south" },
+                { "mail", MAIL_GADGETZAN, "An alt sends them", "Pick them up at the mailbox in Gadgetzan before Un'Goro" },
+                { "have", nil, "I have them / I mine them myself", "No stop" } } }
+ns.BUY_NEEDS[5802] = { item = 12359, count = 2, name = "Thorium Bar", after = 5514, forName = "Fire Plume Forged", faction = H,
+    options = { { "gadgetzan", AH_GADGETZAN, "Buy them in Gadgetzan (on the way)", "Neutral auction house next to Krinkle - often fewer and dearer, but no detour" },
+                { "org", AH_ORG, "Buy them in Orgrimmar first", "Bigger auction house - a stop before you fly south" },
+                { "mail", MAIL_GADGETZAN, "An alt sends them", "Pick them up at the mailbox in Gadgetzan before Un'Goro" },
+                { "have", nil, "I have them / I mine them myself", "No stop" } } }
 if ns.QUEST_PREREQS then
     local P = ns.QUEST_PREREQS
     P[5097] = P[5097] or { 5092 }; P[5533] = P[5533] or { 5097 }; P[5537] = P[5537] or { 5533 }
@@ -448,10 +499,21 @@ if ns.QUEST_LEVELS then
     -- (Bartur, from the quest pages: Clear the Way 52, needs 50; All Along
     -- the Watchtowers 56, needs 50)
     L[5092] = { 52, 50 }; L[5097] = { 56, 50 }
-    for _, q in ipairs({ 5533, 838 }) do L[q] = L[q] or { 55, 50 } end
+    -- (Scholomance needs 55: at 54 Ashlam gives you Alas, Andorhal instead
+    -- - Bartur; Wowhead says the same)
+    L[5533] = { 55, 55 }; L[838] = L[838] or { 55, 55 }
     for _, q in ipairs({ 5537, 964 }) do L[q] = L[q] or { 58, 55 } end
     for _, q in ipairs({ 5538, 5801, 5803, 5505, 5514, 5802, 5804, 5511 }) do L[q] = L[q] or { 60, 55 } end
 end
+-- the Alliance line starts at 55 (or late 54): Scholomance needs 55, and
+-- Clear the Way + the towers come before it (Bartur)
+ns.START_GATE = ns.START_GATE or {}
+ns.START_GATE[5092] = { level = 55, chain = { 5092, 5097 } }
+ns.QUEST_XP = ns.QUEST_XP or {}
+-- (the towers: 5974 at 54, Bartur. Clear the Way: a guess, not measured -
+-- the real number is learned at the hand-in)
+ns.QUEST_XP[5097] = ns.QUEST_XP[5097] or 5974
+ns.QUEST_XP[5092] = ns.QUEST_XP[5092] or 4800
 ns.ELITE_WORLD = ns.ELITE_WORLD or {}
 ns.ELITE_WORLD[5803], ns.ELITE_WORLD[5804] = true, true
 -- the people of the chain, for the Target button (by name)

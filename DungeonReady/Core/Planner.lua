@@ -350,7 +350,8 @@ function P.EarlyLock(q, d, level)
     -- waits for nothing but the level the game asks)
     local fights = false
     for _, s in ipairs(d.steps) do
-        if s.quest == q and s.type == "do" then fights = true break end
+        -- (a stop to buy something, or using an item at a place: no fight)
+        if s.quest == q and s.type == "do" and not s.noFight and not s.buyOpt then fights = true break end
     end
     local need = Q.RequiredLevel and Q.RequiredLevel(q)
     -- (you said you have help for it - Overview: only the level the game asks)
@@ -390,6 +391,29 @@ function P.EarlyLock(q, d, level)
     return { early = at, accept = can }
 end
 
+-- Start gates: a chain whose later part needs a level (Scholomance 55
+-- after Clear the Way and the towers). Start it at that level - or just
+-- before, when the XP of the quests before it gets you there, so you ding
+-- before the hand-in. (Bartur: start the whole line at 55, or right before.)
+ns.START_GATE = ns.START_GATE or {}
+-- XP a quest gives: learned at the hand-in (ns.db.questXP), else this
+ns.QUEST_XP = ns.QUEST_XP or {}
+function P.QuestXP(q)
+    local learned = ns.db and ns.db.questXP and ns.db.questXP[q]
+    return learned or ns.QUEST_XP[q] or 0
+end
+function P.GateOpen(g, level)
+    if level >= g.level then return true end
+    if level < g.level - 1 then return false end
+    local left = (UnitXPMax and UnitXPMax("player") or 0) - (UnitXP and UnitXP("player") or 0)
+    if left <= 0 then return false end
+    local gets = 0
+    for _, q in ipairs(g.chain or {}) do
+        if not Q.IsCompleted(q) then gets = gets + P.QuestXP(q) end
+    end
+    return gets >= left, gets, left
+end
+
 -- locked quests: { [quest] = requiredLevel or { run = dungeon } or
 -- { early = level, accept = picked up on the way } }
 -- (with the quests that need them)
@@ -398,6 +422,8 @@ local function LockedQuests(d, level)
     for _, s in ipairs(d.steps) do
         if ns.StepVisible(s) and s.quest and s.quest > 0 and s.type == "accept" and not locked[s.quest] then
             local req = Q.RequiredLevel(s.quest)
+            local gate = ns.START_GATE[s.quest]
+            if gate and Q.State(s.quest, d) == 0 and not P.GateOpen(gate, level) then req = math.max(req or 0, gate.level) end
             if req and req > level and Q.State(s.quest, d) == 0 then locked[s.quest] = req
             else locked[s.quest] = RunLock(s.quest, d) or P.EarlyLock(s.quest, d, level) end
         end
@@ -2794,6 +2820,17 @@ end
 
 function P:Init()
     ns:On("PLAYER_LEVEL_UP", function() C_Timer.After(1, function() P:Replan() end) end)
+    -- (a start gate opens with XP, late in the level before: look again
+    -- when it would change)
+    local gateWas
+    ns:On("PLAYER_XP_UPDATE", function()
+        local level = UnitLevel("player") or 0
+        local open
+        for _, g in pairs(ns.START_GATE) do
+            if level == g.level - 1 then open = (open or "") .. tostring(P.GateOpen(g, level)) end
+        end
+        if open and open ~= gateWas then gateWas = open; C_Timer.After(1, function() P:Replan() end) end
+    end)
     ns:On("ZONE_CHANGED_NEW_AREA", function() C_Timer.After(2, CheckFar) end)
     ns:On("PLAYER_ENTERING_WORLD", function() C_Timer.After(3, CheckEntering); C_Timer.After(4, CheckFar) end)
     -- Questie builds its database some seconds after login: places get

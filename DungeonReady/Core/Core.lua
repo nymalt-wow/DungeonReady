@@ -1,5 +1,5 @@
 local ADDON, ns = ...
-ns.VERSION = "0.11.274"
+ns.VERSION = "0.11.287"
 ns.MEDIA = "Interface\\AddOns\\" .. ADDON .. "\\Media\\"
 -- Key Bindings menu (Bindings.xml)
 BINDING_HEADER_DUNGEONREADY = "Dungeon Ready"
@@ -378,6 +378,11 @@ function ns.PlayerClass() return select(2, UnitClass("player")) end
 function ns.StepVisible(s)
     if s.faction and s.faction ~= ns.PlayerFaction() then return false end
     if s.class and s.class ~= ns.PlayerClass() then return false end
+    -- (a stop to buy or fetch something: only the way you chose to get it)
+    if s.buyOpt then
+        local ch = ns.cdb and ns.cdb.buyChoice and ns.cdb.buyChoice[s.buyFor]
+        if ch ~= s.buyOpt then return false end
+    end
     if s.classes then
         local me = ns.PlayerClass()
         for _, c in ipairs(s.classes) do if c == me then return true end end
@@ -439,6 +444,13 @@ SlashCmdList.DUNGEONREADY = function(msg)
         ns.cdb.later = nil
         ns.Planner:Replan(); ns.RequestUpdate(0)
         ns.Print(n > 0 and "%d quest(s) left for later are back in the plan." or "nothing was left for later.", n)
+    elseif msg == "buy" then
+        -- how you get the things a quest needs (Thorium Bars): ask again
+        ns.cdb.buyChoice = {}
+        for _, d in pairs(ns.dungeons) do d._analysed = nil end
+        ns.Planner:Replan(); ns.RequestUpdate(0)
+        if ns.ItemPopup.BuyTick then ns.ItemPopup.BuyTick() end
+        ns.Print("asked again how you get what quests need to buy.")
     elseif msg == "rep" then
         -- the reputation window: on or off (on by itself during the quests),
         -- and a line saying what it found

@@ -57,6 +57,21 @@ local function StepTip(e)
         local talk = "Go through the whole talk (talk again after taking a quest) - the guide picks the answers for you (hold Shift to choose yourself)."
         tip = tip and (tip .. "\n" .. talk) or talk
     end
+    -- money the hand-in takes (15 gold for Krinkle): short of it, in red
+    if e.gold and GetMoney then
+        local have = math.floor((GetMoney() or 0) / 10000)
+        local w = have < e.gold and ("|cffff4040You need %d gold for this (you have %d).|r"):format(e.gold, have)
+            or ("You need %d gold for this - you have it."):format(e.gold)
+        tip = tip and (tip .. "\n" .. w) or w
+    end
+    -- an item the step uses (2 Thorium Bars at the lava): short of it, in red
+    if e.needItem and GetItemCount then
+        local n = ns.Try(GetItemCount, e.needItem.id, true) or 0
+        if n < e.needItem.n then
+            local w = ("|cffff4040You have %d of %d %s - get them first.|r"):format(n, e.needItem.n, (GetItemInfo and GetItemInfo(e.needItem.id)) or "of the items")
+            tip = tip and (tip .. "\n" .. w) or w
+        end
+    end
     -- an NPC that is hard to find (Mathias Shaw upstairs)
     if e.npcKey and ns.NPC_TIPS and ns.NPC_TIPS[e.npcKey] then
         local w = ns.NPC_TIPS[e.npcKey]
@@ -400,7 +415,7 @@ local function Build()
 
     -- header: the dungeon(s) you are preparing, big; controls on the right
     frame.title:SetFont(STANDARD_TEXT_FONT, 15, "OUTLINE")
-    frame.title:SetWidth(W - 40 - 150)
+    frame.title:SetWidth(W - 40 - 130)
     frame.title:SetWordWrap(false)
 
     local function HeadButton(text, w, tip, onClick)
@@ -426,13 +441,19 @@ local function Build()
     frame.min = UI.HeadButton(frame, "-", "Minimize / expand", function() GD:SetCollapsed(not ns.cdb.collapsed) end)
     frame.min:SetPoint("RIGHT", frame.close, "LEFT", -6, 0)
     -- the dungeon list takes the guide's place; closing it brings the guide back
-    frame.pick = UI.Button(frame, "Dungeons", 70, 18, function()
+    frame.pick = UI.IconHeadButton(frame, "Interface\\Icons\\INV_Misc_Book_09", "Dungeons - choose other dungeons", function()
         if not InCombatLockdown() then GD.HideForPicker() end
         ns.Picker:Show()
     end)
-    frame.pick.tip = "Choose other dungeons"
     frame.gear = UI.GearButton(frame)
     frame.gear:SetPoint("RIGHT", frame.min, "LEFT", -6, 0)
+    -- reputation (Timbermaw): the rep window on or off - up here, so it is
+    -- there also when there is no step (All done)
+    frame.repHead = UI.IconHeadButton(frame, "Interface\\Icons\\INV_Misc_Head_Centaur_01", "Reputation - where you stand, what you can hand in, time to the next standing.\nShift-click: your standing into the chat.", function()
+        if IsShiftKeyDown() then ns.ItemPopup.RepShare() else GD.ToggleRep() end
+    end)
+    frame.repHead:SetPoint("RIGHT", frame.gear, "LEFT", -6, 0)
+    frame.repHead:Hide()
     frame.pick:SetPoint("RIGHT", frame.gear, "LEFT", -6, 0)
 
     -- banner under the header: what we are collecting for, and how far
@@ -556,7 +577,13 @@ local function Build()
     local b4 = UI.Button(btns, "Skip quest", 78, 20, function() GD:SkipQuest() end)
     b4.tip = "Leave this whole quest out of the route"
     b4:SetPoint("LEFT", b3, "RIGHT", 4, 0)
-    frame.b1 = b1
+    -- the way through the dungeon (inside it, and on the step going in)
+    local b5 = UI.Button(btns, "The way", 64, 20, function() ns.ItemPopup.ShowWay(GD.WayDungeon()) end)
+    b5.tip = "The way through this dungeon, in the order that works"
+    b5:SetPoint("LEFT", b4, "RIGHT", 4, 0)
+    b5:Hide()
+    -- reputation (Timbermaw): the rep window on or off
+    frame.b1, frame.wayBtn = b1, b5
 
     -- sections
     frame.shopHead = UI.Text(frame, 11, C.goldL)
@@ -722,7 +749,8 @@ function GD:Layout()
     local names = {}
     for _, d in ipairs(sel) do names[#names + 1] = d.name end
     local active = (e and e.dungeon) or sel[1]
-    frame.title:SetText(#names > 0 and table.concat(names, " + ") or "Dungeon Ready")
+    -- (the title stays short: the dungeon is named on the line below)
+    frame.title:SetText("Dungeon Ready")
     if active then
         frame.dIcon:SetTexture(active.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         local inst = PL.CurrentInstance()
@@ -755,8 +783,17 @@ function GD:Layout()
         frame.dIcon:SetTexture(nil)
         frame.banner:SetText("")
     end
+    -- (too long for the line: the level / time in brackets goes)
+    do
+        local bw, sw = frame.banner:GetWidth(), frame.banner:GetStringWidth()
+        if type(bw) == "number" and type(sw) == "number" and bw > 0 and sw > bw then
+            frame.banner:SetText((frame.banner:GetText() or ""):gsub("  |cff9d9d9d[^|]*|r$", ""))
+        end
+    end
     frame.min.t:SetText(ns.cdb.collapsed and "+" or "-")
     if ns.cdb.collapsed then
+        -- (folded: no line below, so the title names what you collect for)
+        frame.title:SetText(#names > 0 and table.concat(names, " + ") or "Dungeon Ready")
         if total > 0 then
             frame.title:SetText(frame.title:GetText() .. ("  |cff9d9d9d%d/%d|r"):format(done, total))
         end
@@ -776,7 +813,7 @@ function GD:Layout()
     frame.tabOv.text:SetText("Overview" .. (short ~= "" and ("  " .. short) or ""))
     -- (as wide as its text: "Overview  1 ready 2 hand-ins" does not spill out)
     local tw = frame.tabOv.text:GetStringWidth()
-    if type(tw) == "number" and tw > 0 then frame.tabOv:SetWidth(math.min(tw + 20, W - 90)) end
+    if type(tw) == "number" and tw > 0 then frame.tabOv:SetWidth(math.min(tw + 30, W - 90)) end
     if tab == "over" then
         GD:ShowContent(false)
         frame.dIcon:Show(); frame.banner:Show(); prog:Show(); bar:Show()
@@ -1885,7 +1922,39 @@ function GD.FlightTargetNpc()
     return { name = f.npc, map = f.map, x = f.x, y = f.y, pos = f }
 end
 
+-- the dungeon whose way through to offer: the one you are in, or the one
+-- the step takes you into
+function GD.WayDungeon()
+    local d = PL.CurrentInstance and PL.CurrentInstance()
+    if not d and current and current.type == "enter" then d = current.dungeon end
+    if d and ns.RUN_WAY and ns.RUN_WAY[d.key] then return d end
+end
+-- a faction followed in the rep window that you farm now: in your list,
+-- below Exalted (looked up every 10 s at most)
+local repSeen, repSeenAt = false, -100
+function GD.RepFaction()
+    if GetTime() - repSeenAt < 10 then return repSeen end
+    repSeenAt, repSeen = GetTime(), false
+    for _, t in pairs(ns.REP_TRACK or {}) do
+        local st = Q.RepInfo(t.faction)
+        if (st and st < 8) or (t.dungeonKey and ns.cdb.selected[t.dungeonKey]) then repSeen = true break end
+    end
+    return repSeen
+end
+function GD.ToggleRep()
+    local shown = DungeonReadyRep and DungeonReadyRep:IsShown()
+    ns.cdb.repShown = not shown
+    if shown and DungeonReadyRep then DungeonReadyRep:Hide() end
+    ns.ItemPopup.RepUpdate()
+end
 function GD:UpdateTargetButton()
+    if frame and frame.wayBtn then frame.wayBtn:SetShown(GD.WayDungeon() ~= nil) end
+    if frame and frame.repHead then
+        local on = GD.RepFaction() and true or false
+        frame.repHead:SetShown(on)
+        frame.pick:ClearAllPoints()
+        frame.pick:SetPoint("RIGHT", on and frame.repHead or frame.gear, "LEFT", -6, 0)
+    end
     local tb = frame and frame.targetBtn
     if not tb then return end
     local show = frame:IsShown() and not ns.cdb.collapsed and current ~= nil and frame.btns:IsShown()
@@ -2245,6 +2314,12 @@ GD.Progress = Progress
 
 local function ArrowLabel(e, spot, checked)
     local text, done = Progress(e)
+    -- (a spot tied to one objective - the towers: that one's own line)
+    local sp = spot and e.spots and e.spots[spot]
+    if sp and sp.obj then
+        local o = (Q.Objectives(e.quest) or {})[sp.obj]
+        if o then text, done = o.text, o.done end
+    end
     local label = text and ((done and "|cff73d973%s|r" or "%s"):format(text)) or SpotName(e)
     if spot then label = label .. ("  |cff9d9d9d(spot %d of %d)|r"):format(checked + 1, #e.spots) end
     return label
@@ -2291,9 +2366,19 @@ function GD:SpotTarget(e)
         pos[i] = G.Pos({ map = e.map, x = sp[1], y = sp[2] })
         if pos[i] and co[i] == here and G.Dist(me, pos[i]) < SPOT_REACHED then v[i] = true end
     end
+    -- spots tied to an objective that is done: never again
+    local objs = Q.Objectives(e.quest) or {}
+    local gone = {}
+    for i, sp in ipairs(e.spots) do
+        if sp.obj and objs[sp.obj] and objs[sp.obj].done then gone[i] = true; v[i] = true end
+    end
     local n = 0
     for _ in pairs(v) do n = n + 1 end
-    if n >= #e.spots then wipe(v); n = 0 end
+    if n >= #e.spots then
+        wipe(v); n = 0
+        for i in pairs(gone) do v[i] = true; n = n + 1 end
+        if n >= #e.spots then return end
+    end
     -- spots on your level first (open ground, or the cave you are in)
     local best, bd, otherCave
     for i, p in pairs(pos) do

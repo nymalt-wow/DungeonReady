@@ -631,14 +631,13 @@ ns.FLIGHT_NPCS = {
 -- Flight times measured in game ("from>to" flight node IDs = seconds);
 -- your own measurements replace these
 ns.FLIGHT_TIMES = {
-    -- timed in game by Bartur (Alliance, December 2026), seconds
-    ["2>4"] = 79, ["2>5"] = 114, ["2>16"] = 450, ["2>19"] = 245, ["2>45"] = 177, ["2>71"] = 157, ["4>2"] = 82, ["4>6"] = 325,
-    ["5>2"] = 113, ["5>71"] = 61, ["6>2"] = 210, ["6>7"] = 128, ["6>8"] = 102, ["6>14"] = 265, ["6>43"] = 298, ["6>71"] = 172,
-    ["7>2"] = 260, ["7>6"] = 89, ["7>14"] = 108, ["7>43"] = 177, ["8>6"] = 109, ["8>7"] = 153, ["12>45"] = 97, ["14>6"] = 206,
-    ["16>43"] = 73, ["19>45"] = 266, ["27>26"] = 85, ["32>31"] = 163, ["32>64"] = 235, ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176,
-    ["39>32"] = 154, ["39>80"] = 262, ["43>6"] = 256, ["43>14"] = 68, ["45>2"] = 189, ["45>5"] = 150, ["45>3276"] = 281, ["52>65"] = 122,
-    ["64>27"] = 384, ["64>65"] = 285, ["66>6"] = 260, ["71>5"] = 63, ["71>12"] = 122, ["71>74"] = 103, ["74>6"] = 94, ["80>37"] = 438,
-    ["3276>2"] = 244, ["3276>6"] = 282, ["3276>45"] = 278,
+    ["12>45"] = 97, ["14>6"] = 206, ["16>43"] = 73, ["19>45"] = 266, ["26>65"] = 190, ["27>26"] = 85, ["28>52"] = 326, ["2>14"] = 444, ["2>16"] = 450,
+    ["2>19"] = 245, ["2>4"] = 79, ["2>45"] = 177, ["2>5"] = 114, ["2>71"] = 157, ["3276>2"] = 244, ["3276>45"] = 278, ["3276>6"] = 282,
+    ["32>31"] = 163, ["32>64"] = 235, ["37>28"] = 273, ["39>27"] = 772, ["39>31"] = 176, ["39>32"] = 154, ["39>80"] = 262, ["43>14"] = 68,
+    ["43>6"] = 256, ["45>2"] = 189, ["45>3276"] = 281, ["45>5"] = 150, ["4>2"] = 82, ["4>6"] = 325, ["52>65"] = 122, ["5>2"] = 113, ["5>71"] = 61,
+    ["64>27"] = 384, ["64>65"] = 285, ["66>6"] = 260, ["6>14"] = 265, ["6>2"] = 210, ["6>43"] = 298, ["6>7"] = 128, ["6>71"] = 172, ["6>8"] = 102,
+    ["71>12"] = 122, ["71>5"] = 63, ["71>74"] = 103, ["74>6"] = 94, ["7>14"] = 108, ["7>2"] = 260, ["7>43"] = 177, ["7>6"] = 89, ["80>37"] = 438,
+    ["8>6"] = 109, ["8>7"] = 153,
 }
 
 ns.CAVES = {
@@ -810,14 +809,24 @@ ns.ENTER_WAY = {
 -- the way through a dungeon, in the order that works (shown once when you
 -- come in, and kept in the step's tip)
 ns.RUN_WAY = {
+    -- each: a short title (where, what), then a line or two; warn = the
+    -- thing that goes wrong if you miss it
     ST = {
-        "Right after the portal, take the far right hall down to the Pit of Refuse: clear the ring and the six small platforms first.",
-        "Statues in this order (north up on the minimap): south, north, south-west, south-east, north-west, north-east - then Atal'alarion in the pit (and the Idol of Hakkar for Secret of the Circle).",
-        "Back up by the portal, the middle-left hall up to the balconies: all the way round, kill the six trolls (Gasher, Loro, Hukku, Zolo, Mijan, Zul'Lor) - the green wall in front of Jammal'an drops.",
-        "Jump down into the big middle hall and kill EVERY dragon and dragonkin there - left alive, they all join in at the Shade of Eranikus.",
-        "Lair of the Chosen (across from the Hakkar hall): pull the trolls out, Ogom first, then Jammal'an - stop his heals; run from the ghosts.",
-        "Dreamscythe and Weaver fly in the middle hall: backs to a wall, so no one is knocked into the hole. The Egg of Hakkar or Yeh'kinya's Scroll: the west hall to the Avatar.",
-        "South hall: Morphaz and Hazzas, then check no small dragons are left; then the Shade of Eranikus in the Chamber of the Dreamer (he puts the tank to sleep for about 15 s). The Essence Font is at the back.",
+        { "Pit of Refuse - Atal'alarion", {
+            "Far right hall down from the portal. Clear the ring and the six platforms.",
+            "Statues: S, N, SW, SE, NW, NE (north up). Then Atal'alarion in the pit." } },
+        { "The balconies - six trolls", {
+            "Middle-left hall up from the portal, all the way round.",
+            "Gasher, Loro, Hukku, Zolo, Mijan, Zul'Lor - the green wall drops." } },
+        { "The middle hall - clear it all", {
+            "Kill EVERY dragon and dragonkin here - or they join the Shade later." }, warn = true },
+        { "Lair of the Chosen - Jammal'an", {
+            "Pull the trolls out. Ogom first, then Jammal'an (stop his heals)." } },
+        { "Middle hall - Dreamscythe and Weaver", {
+            "Backs to a wall - no one into the hole.",
+            "Egg of Hakkar or the scroll: the west hall to the Avatar." } },
+        { "South hall - Morphaz, Hazzas, Shade of Eranikus", {
+            "No small dragons left? Then the Shade. Essence Font at the back." } },
     },
 }
 
@@ -825,4 +834,17 @@ ns.RUN_WAY = {
 -- step at them)
 ns.NPC_TIPS = {
     n332 = "Master Mathias Shaw is upstairs in the SI:7 house in Old Town - up the stairs to the floor above the ground floor.",
+}
+
+-- Rides timed in game (Bartur, mount + carrot, about 11.1 yards/s): the way
+-- the road goes, not the straight line. Both ways; a start or end within
+-- 250 yards counts. Scaled to your own speed.
+ns.RIDE_TIMES = {
+    -- Talonbranch Glade flight master down to Greta Mosshoof (Emerald
+    -- Sanctuary): 6:30 - the Felwood road winds, about 1.9x the straight line
+    { a = { map = 1448, x = 62.4, y = 24.2 }, b = { map = 1448, x = 51.1, y = 82.2 }, sec = 390, speed = 11.1 },
+    -- Greta to the Ashenvale border on the road: 0:45
+    { a = { map = 1448, x = 51.1, y = 82.2 }, b = { map = 1440, x = 55.7, y = 28.8 }, sec = 45, speed = 11.1 },
+    -- the border to the Astranaar flight master: 4:43 (east first, then west)
+    { a = { map = 1440, x = 55.7, y = 28.8 }, b = { map = 1440, x = 34.4, y = 48.0 }, sec = 283, speed = 11.1 },
 }

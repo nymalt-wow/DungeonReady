@@ -1195,7 +1195,7 @@ local function RouteCore(from, to, toName, avoid)
     -- into a cave with a known mouth, go through the mouth
     T._zones = Zones
     local function WalkCost(a, b)
-        local c = G.Dist(a, b) / sp
+        local c = T.KnownRide(a, b, sp) or G.Dist(a, b) / sp
         -- a zone far above your level at either end: go round it
         do
             local a1, a2 = Zones(a)
@@ -1424,6 +1424,24 @@ end
 -- Pointe" from Stormwind) is worth it only if it saves a lot: flying from
 -- here is one flight, no loading screens, no work.
 local function WalkTime(a, b) return (T._walkCost and T._walkCost(a, b)) or G.Dist(a, b) / 7 end
+-- a ride timed in game (ns.RIDE_TIMES) between about these two places:
+-- its seconds at your speed
+local RIDE_NEAR = 250
+function T.KnownRide(a, b, sp)
+    if not (a and b and ns.RIDE_TIMES) then return end
+    sp = sp or Speed()
+    for _, r in ipairs(ns.RIDE_TIMES) do
+        r._a = r._a or G.Pos(r.a)
+        r._b = r._b or G.Pos(r.b)
+        local pa, pb = r._a, r._b
+        if pa and pb and a.cont == pa.cont then
+            local fwd = G.Dist(a, pa) < RIDE_NEAR and G.Dist(b, pb) < RIDE_NEAR
+            local back = G.Dist(a, pb) < RIDE_NEAR and G.Dist(b, pa) < RIDE_NEAR
+            if fwd or back then return r.sec * (r.speed or MOUNT) / math.max(1, sp) end
+        end
+    end
+end
+
 function T.Route(from, to, toName, avoid)
     local legs, total = RouteCore(from, to, toName, avoid)
     if not legs then return legs, total end

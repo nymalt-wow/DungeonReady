@@ -304,7 +304,7 @@ function P:Refresh()
                     local textW = W - 38 - 84 - 14
                     if d.extra then
                         c.levels:SetPoint("TOPRIGHT", c, "TOPRIGHT", -66, -11)
-                        c.name:SetWidth(textW - 70)
+                        c.name:SetWidth(textW - 100)
                         c.name:SetWordWrap(false)
                         local marks = {}
                         if d.dev then marks[#marks + 1] = "|cffe8b04a[In development]|r" end

@@ -155,6 +155,20 @@ function UI.GearButton(parent)
     return b
 end
 
+-- a header button with an icon (Dungeons, Rep): the same size as the gear
+function UI.IconHeadButton(parent, icon, tip, onClick)
+    local b = UI.HeadButton(parent, "", tip, onClick)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetTexture(icon)
+    b.icon:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+    b.icon:SetPoint("TOPLEFT", 3, -3)
+    b.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+    b.icon:SetDesaturated(true)
+    b:HookScript("OnEnter", function(self) self.icon:SetDesaturated(false) end)
+    b:HookScript("OnLeave", function(self) self.icon:SetDesaturated(true) end)
+    return b
+end
+
 function UI.HeadButton(parent, glyph, tip, onClick)
     local b = CreateFrame("Button", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
     b:SetSize(18, 18)

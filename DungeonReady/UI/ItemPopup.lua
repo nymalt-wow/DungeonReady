@@ -1099,6 +1099,11 @@ function IP:Init()
         ns:On(e, Soon)
     end
     ns:On("PLAYER_REGEN_ENABLED", function() if IP.pending then Soon() end end)
+    ns:On("QUEST_TURNED_IN", function(q, xp)
+        -- (what it gave: the start gates count on it)
+        if q and xp and xp > 0 and ns.db then ns.db.questXP = ns.db.questXP or {}; ns.db.questXP[q] = xp end
+    end)
+    ns:On("QUEST_TURNED_IN", function(q) C_Timer.After(1, function() ns.Safe("next level", function() IP.NextLevel(q) end) end) end)
     C_Timer.After(3, IP.Check)
     -- an open hand-in of the side trip: how to get it done
     if C_Timer.NewTicker then
@@ -1140,7 +1145,15 @@ function IP:Init()
         C_Timer.NewTicker(1, function() ns.Safe("boss alert", IP.AlertWatch); ns.Safe("boss alert", IP.AlertTick) end)
         C_Timer.NewTicker(2, function() ns.Safe("overview", IP.OverviewUpdate) end)
     end
-    ns:On("UPDATE_FACTION", function() ns.Safe("rep window", IP.RepUpdate) end)
+    ns:On("UPDATE_FACTION", function() ns.Safe("rep pace", IP.RepWatch); ns.Safe("rep window", IP.RepUpdate) end)
+    -- things to buy for a quest, and where the auction houses really are
+    if C_Timer.NewTicker then C_Timer.NewTicker(3, function() ns.Safe("buy ask", IP.BuyTick) end) end
+    ns:On("AUCTION_HOUSE_SHOW", function() ns.Safe("learn ah", function() IP.LearnBuyPlace("ah") end) end)
+    ns:On("MAIL_SHOW", function() ns.Safe("learn mail", function() IP.LearnBuyPlace("mail") end) end)
+    C_Timer.After(2, function() ns.Safe("buy places", IP.ApplyBuyPlaces) end)
+    ns:On("BAG_UPDATE_DELAYED", function() ns.Safe("rep pace", IP.RepWatch) end)
+    ns:On("QUEST_TURNED_IN", function() IP.repTurnedAt = GetTime() end)
+    C_Timer.After(5, function() ns.Safe("rep pace", IP.RepWatch) end)
     ns:On("BAG_UPDATE_DELAYED", function() ns.Safe("boss alert", IP.AlertBags) end)
     ns:On("GOSSIP_SHOW", function() ns.Safe("learn inn", ns.Travel.LearnInn) end)
     -- (the combat log is closed to addons on this client: a boss fight that
@@ -1221,6 +1234,34 @@ local function AskRow(i)
     return r
 end
 -- head, text, options { { title, sub, fn } }, foot
+-- you handed in a quest and the next one in the chain needs a higher level
+-- (Scholomance at 55 after the towers - Ashlam gives you something else):
+-- say so, and where to come back to
+function IP.NextLevel(q)
+    if not q then return end
+    local Q, me = ns.Quests, UnitLevel("player") or 0
+    for _, d in ipairs(ns.Planner.Selected()) do
+        for _, st in ipairs(d.steps or {}) do
+            if st.type == "accept" and ns.StepVisible(st) and not Q.IsCompleted(st.quest) then
+                local need = Q.RequiredLevel(st.quest)
+                local pre = Q.Prereqs(st.quest) or {}
+                local after = false
+                for _, p in ipairs(pre) do if p == q then after = true end end
+                if after and need and need > me then
+                    local name = (d.titles and d.titles[st.quest]) or (ns.QUEST_NAMES and ns.QUEST_NAMES[st.quest]) or "The next quest"
+                    local who = st.where or "the quest giver"
+                    local msg = ("%s opens at level %d - come back to %s then."):format(name, need, who)
+                    ns.Print(msg)
+                    IP.Ask("Come back at level " .. need, msg .. "\n\n|cff9d9d9dThe guide keeps it under \"Locked for now\" until then.|r", {
+                        { title = "OK", close = true, fn = function() end },
+                    })
+                    return msg
+                end
+            end
+        end
+    end
+end
+
 function IP.Ask(head, text, opts, foot)
     if not ask then BuildAsk() end
     if ask:IsShown() then return false end
@@ -1391,8 +1432,84 @@ local function RepTrack()
         if ns.cdb.selected[k] or ns.cdb.repShown then return t, false end
     end
 end
+-- Pace: the rep you earn farming (kills, and drops counted at what they
+-- hand in for), timed with pauses taken out - a gap over REP_IDLE is not
+-- farming (flights, town, AFK). Over the last REP_WINDOW seconds of farming.
+local REP_IDLE, REP_WINDOW, REP_MIN_KILLS = 120, 600, 3
+IP.repLog = {}
+local repLast, bagLast = {}, {}
+local function RepEarn(fac, n, kill, items)
+    local log = IP.repLog[fac] or {}
+    IP.repLog[fac] = log
+    log[#log + 1] = { t = GetTime(), rep = n, kill = kill, items = items }
+    if #log > 500 then table.remove(log, 1) end
+end
+function IP.RepWatch()
+    for _, t in pairs(ns.REP_TRACK or {}) do
+        local _, _, _, value = ns.Quests.RepInfo(t.faction)
+        if value then
+            local was = repLast[t.faction]
+            repLast[t.faction] = value
+            -- (small steps that are not a quest hand-in: a kill)
+            if was and value > was and value - was <= 30 and GetTime() - (IP.repTurnedAt or -100) > 3 then
+                RepEarn(t.faction, value - was, true)
+            end
+        end
+        for _, ti in ipairs(t.turnIn or {}) do
+            local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
+            local was = bagLast[ti.item]
+            bagLast[ti.item] = n
+            if was and n > was then RepEarn(t.faction, (n - was) * ti.rep / ti.per, false, n - was) end
+        end
+    end
+end
+-- rep per second, seconds per kill, rep per kill (drops in), kills counted
+function IP.RepPace(fac)
+    local log = IP.repLog[fac]
+    local stored = ns.db.repPace and ns.db.repPace[fac]
+    if log and #log > 0 then
+        local sum, active, kills = 0, 0, 0
+        local paused = GetTime() - log[#log].t > REP_IDLE
+        for j = #log, 2, -1 do
+            local e, prev = log[j], log[j - 1]
+            -- (after a pause - a flight, town: not farming time, and the
+            -- first kill after it is left out with it)
+            if e.t - prev.t <= REP_IDLE then
+                sum = sum + e.rep
+                if e.kill then kills = kills + 1 end
+                active = active + (e.t - prev.t)
+            end
+            if active >= REP_WINDOW then break end
+        end
+        if kills >= REP_MIN_KILLS and active > 0 then
+            local p = { rate = sum / active, perKill = active / kills, repKill = sum / kills, kills = kills, paused = paused }
+            ns.db.repPace = ns.db.repPace or {}
+            ns.db.repPace[fac] = { rate = p.rate, perKill = p.perKill, repKill = p.repKill }
+            return p
+        end
+    end
+    if stored then return { rate = stored.rate, perKill = stored.perKill, repKill = stored.repKill, old = true } end
+end
+-- this session: rep earned, kills, items looted
+function IP.RepSession(fac)
+    local rep0, kills, items = 0, 0, 0
+    for _, e in ipairs(IP.repLog[fac] or {}) do
+        rep0 = rep0 + e.rep
+        if e.kill then kills = kills + 1 end
+        items = items + (e.items or 0)
+    end
+    return rep0, kills, items
+end
+local function Clock(sec)
+    if sec < 60 then return "<1 min" end
+    local m = math.floor(sec / 60 + 0.5)
+    if m < 60 then return ("~%d min"):format(m) end
+    return ("~%d h %d min"):format(math.floor(m / 60), m % 60)
+end
+IP.RepClock = Clock
+
 local function BuildRep()
-    rep = UI.Window("DungeonReadyRep", 300, 150, "Reputation", true)
+    rep = UI.Window("DungeonReadyRep", 320, 150, "Reputation", true)
     rep.close:SetScript("OnClick", function() ns.cdb.repShown = false; rep:Hide() end)
     rep.stand = UI.Text(rep, 12, C.text)
     rep.stand:SetPoint("TOPLEFT", 16, -42)
@@ -1401,6 +1518,27 @@ local function BuildRep()
     rep.bar = UI.Bar(rep, 8)
     rep.bar:SetPoint("TOPLEFT", 16, -60)
     rep.bar:SetPoint("TOPRIGHT", -16, -60)
+    -- (where you get to with what you can hand in: a light bar over it)
+    rep.after = UI.Bar(rep, 8)
+    rep.after:SetAllPoints(rep.bar)
+    rep.after:SetFrameLevel(rep.bar:GetFrameLevel() + 1)
+    rep.after:SetAlpha(0.35)
+    for _, r in ipairs({ rep.after:GetRegions() }) do
+        if r.GetDrawLayer and r:GetDrawLayer() == "BACKGROUND" then r:SetColorTexture(0, 0, 0, 0) end
+    end
+    rep.lines = {}
+    -- (Shift-click the top: your standing into the chat)
+    rep.shareHit = CreateFrame("Button", nil, rep)
+    rep.shareHit:SetPoint("TOPLEFT", 12, -38); rep.shareHit:SetPoint("TOPRIGHT", -12, -38); rep.shareHit:SetHeight(32)
+    rep.shareHit:SetScript("OnClick", function() if IsShiftKeyDown() then IP.RepShare() end end)
+    rep.shareHit:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText("Shift-click: your standing into the chat", 1, 1, 1); GameTooltip:Show()
+    end)
+    rep.shareHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    rep.sum = UI.Text(rep, 10, C.text)
+    rep.sum:SetPoint("TOPLEFT", 16, -73)
+    rep.sum:SetWidth(288)
+    rep.safeTag = UI.Text(rep, 10, C.text)
     repRows = {}
     for i = 1, 3 do
         local r = {}
@@ -1412,10 +1550,197 @@ local function BuildRep()
     end
     rep.safe = UI.Text(rep, 11, C.text)
     rep.foot = UI.Text(rep, 10, C.text)
-    rep.foot:SetWidth(268)
+    rep.foot:SetWidth(288)
     rep.foot:SetJustifyH("LEFT")
     rep:Hide()
 end
+-- one line in the lower part: text on the left, a number on the right,
+-- and a Go button that points the arrow there
+local function RepLine(i)
+    local l = rep.lines[i]
+    if l then return l end
+    l = {}
+    l.text = UI.Text(rep, 10, C.text)
+    l.text:SetWidth(210)
+    l.right = UI.Text(rep, 10, C.text)
+    l.right:SetJustifyH("RIGHT")
+    l.go = UI.Button(rep, "Go", 28, 15, function(self)
+        local g = self.place
+        if g then ns.Waypoint.Set(g[2], g[3], g[4], g[1], true, 10) end
+    end)
+    l.go.tip = "Point the arrow there"
+    l.hit = CreateFrame("Button", nil, rep)
+    l.hit:SetHeight(15)
+    l.hit:SetScript("OnClick", function(self)
+        if not self.key then return end
+        ns.cdb.repOpen = ns.cdb.repOpen or {}
+        ns.cdb.repOpen[self.key] = not ns.cdb.repOpen[self.key]
+        IP.RepUpdate()
+    end)
+    l.hit:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(ns.cdb.repOpen and ns.cdb.repOpen[self.key] and "Click to fold" or "Click to open", 1, 1, 1); GameTooltip:Show()
+    end)
+    l.hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    l.hit:Hide()
+    rep.lines[i] = l
+    return l
+end
+
+----------------------------------------------------------------------
+-- Things to buy for a quest (2 Thorium Bars for Fire Plume Forged): once
+-- you have the quest before it, and do not have them, ask how you get them
+-- - the auction house on the way, a bigger one first, an alt's mail, or
+-- you have them. The choice puts that stop in the route.
+----------------------------------------------------------------------
+local function BuyReplan()
+    for _, d in pairs(ns.dungeons) do d._analysed = nil end
+    ns.Planner:Replan(); ns.RequestUpdate(0)
+end
+function IP.BuyChoose(q, opt)
+    ns.cdb.buyChoice = ns.cdb.buyChoice or {}
+    ns.cdb.buyChoice[q] = opt
+    BuyReplan()
+end
+function IP.BuyTick()
+    if InCombatLockdown() or not IP.Ask then return end
+    ns.cdb.buyChoice = ns.cdb.buyChoice or {}
+    local Q = ns.Quests
+    for q, b in pairs(ns.BUY_NEEDS or {}) do
+        if (not b.faction or b.faction == ns.PlayerFaction()) and ns.cdb.buyChoice[q] == nil
+            and Q.State(b.after) >= 1 and not Q.IsCompleted(q) and Q.State(q) < 2 then
+            local n = GetItemCount and (ns.Try(GetItemCount, b.item, true) or 0) or 0
+            if n >= b.count then return end
+            -- (the detour: from here to that auction house, then to the
+            -- next step - against going straight on)
+            local me = ns.Geo.PlayerPos()
+            local nextStep = ns.Planner.Current and ns.Planner.Current()
+            local tgt = nextStep and nextStep.map and ns.Geo.Pos({ map = nextStep.map, x = nextStep.x, y = nextStep.y })
+            local opts = {}
+            for _, o in ipairs(b.options) do
+                local sub = o[4]
+                if o[2] and me and tgt and ns.Travel.Estimate and o[1] ~= "gadgetzan" and o[1] ~= "mail" then
+                    local ah = ns.Geo.Pos(o[2])
+                    local via = ah and (ns.Travel.Estimate(me, ah) or 0) + (ns.Travel.Estimate(ah, tgt) or 0)
+                    local straight = ns.Travel.Estimate(me, tgt)
+                    if via and straight and via > 0 then
+                        sub = sub .. (" (+~%d min)"):format(math.max(0, math.floor((via - straight) / 60 + 0.5)))
+                    end
+                end
+                local opt = o[1]
+                opts[#opts + 1] = { title = o[3], sub = sub, fn = function() IP.BuyChoose(q, opt) end }
+            end
+            local shown = IP.Ask(("%s needs %d %ss"):format(b.forName, b.count, b.name),
+                ("You have %d. How do you get them?"):format(n), opts, "Change it any time: /dr buy")
+            if shown then return end
+        end
+    end
+end
+-- the real place of an auction house / mailbox: where you stand when you
+-- open it, near one of the rough places in the data
+function IP.LearnBuyPlace(kind)
+    local me = ns.Geo.PlayerPos()
+    local map, x, y = ns.Geo.Player()
+    if not (me and map and x) then return end
+    for _, d in pairs(ns.dungeons) do
+        for _, st in ipairs(d.steps or {}) do
+            if st.buyOpt and ((kind == "mail") == (st.buyOpt == "mail")) and st.map then
+                local p = ns.Geo.Pos({ map = st.map, x = st.x, y = st.y })
+                if p and me.cont == p.cont and ns.Geo.Dist(me, p) < 400 then
+                    ns.db.buyPlaces = ns.db.buyPlaces or {}
+                    ns.db.buyPlaces[st.buyOpt] = { map = map, x = math.floor(x * 10 + 0.5) / 10, y = math.floor(y * 10 + 0.5) / 10 }
+                    IP.ApplyBuyPlaces()
+                    return
+                end
+            end
+        end
+    end
+end
+function IP.ApplyBuyPlaces()
+    local bp = ns.db and ns.db.buyPlaces
+    if not bp then return end
+    for _, d in pairs(ns.dungeons) do
+        for _, st in ipairs(d.steps or {}) do
+            local p = st.buyOpt and bp[st.buyOpt]
+            if p and (st.map ~= p.map or st.x ~= p.x or st.y ~= p.y) then
+                st.map, st.x, st.y, st.rough = p.map, p.x, p.y, nil
+                d._analysed = nil
+            end
+        end
+    end
+end
+
+-- your standing as a line of chat: Shift-click the rep button (or the top
+-- of the rep window, or its Overview line) - into the chat you have open
+function IP.RepShareText(t)
+    t = t or select(1, RepTrack())
+    if not t then
+        for _, x in pairs(ns.REP_TRACK or {}) do t = x break end
+    end
+    if not t then return end
+    local Q = ns.Quests
+    local standing, barMin, barMax, value = Q.RepInfo(t.faction)
+    if not standing then return end
+    local txt = ("%s: %s %d/%d"):format(t.name, Q.STANDING[standing] or "?", value - barMin, barMax - barMin)
+    local nextAt = REP_AT[standing + 1]
+    if nextAt then
+        local left = nextAt - value
+        local pace = IP.RepPace(t.faction)
+        local extra = {}
+        if pace and pace.rate > 0 then extra[#extra + 1] = IP.RepClock(left / pace.rate) end
+        local perKill = (pace and pace.repKill and pace.repKill > 0) and pace.repKill or t.perKill
+        if perKill then extra[#extra + 1] = ("~%d kills"):format(math.ceil(left / perKill)) end
+        txt = txt .. (" - %d to %s"):format(left, Q.STANDING[standing + 1] or "?")
+        if #extra > 0 then txt = txt .. " (" .. table.concat(extra, ", ") .. ")" end
+    end
+    return txt
+end
+function IP.RepShare(t)
+    local txt = IP.RepShareText(t)
+    if not txt then return end
+    local eb = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if eb then eb:Insert(txt)
+    elseif ChatFrame_OpenChat then ChatFrame_OpenChat(txt) end
+end
+
+-- what you carry takes you to the next standing: hand it in now (once per
+-- standing)
+function IP.RepLevelAsk(t, endAt, total)
+    ns.cdb.repLevelAsked = ns.cdb.repLevelAsked or {}
+    local key = t.faction .. ":" .. endAt
+    if ns.cdb.repLevelAsked[key] or not IP.Ask then return end
+    local me = ns.Geo.PlayerPos()
+    local best, bd
+    local function Try(pl)
+        local p = pl and ns.Geo.Pos({ map = pl[2], x = pl[3], y = pl[4] })
+        local dd = me and p and me.cont == p.cont and ns.Geo.Dist(me, p)
+        if pl and (not best or (dd and (not bd or dd < bd))) then best, bd = pl, dd end
+    end
+    for _, ti in ipairs(t.turnIn or {}) do
+        local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
+        if n >= ti.per then for _, pl in ipairs(ti.places or {}) do Try(pl) end end
+    end
+    local name = ns.Quests.STANDING[endAt] or "the next standing"
+    local opts = {}
+    if best then opts[#opts + 1] = { title = "Show me the nearest hand-in", sub = best[1], fn = function() ns.Waypoint.Set(best[2], best[3], best[4], best[1], true, 10) end } end
+    opts[#opts + 1] = { title = "Later", close = true, fn = function() end }
+    local shown = IP.Ask(t.name .. ": hand in now - you reach " .. name,
+        ("What you carry and have ready gives |cff33dd33+%d|r - enough for %s with %s.%s"):format(total, name, t.name,
+            (t.notes and t.notes[endAt]) and ("\n\n|cff9d9d9d" .. name .. ": " .. t.notes[endAt] .. "|r") or ""), opts)
+    if shown then ns.cdb.repLevelAsked[key] = true end
+end
+-- a ritual totem in your bags and Kernda talks to you now
+function IP.RepTotemAsk(t)
+    ns.cdb.repTotemAsked = ns.cdb.repTotemAsked or {}
+    if ns.cdb.repTotemAsked[t.faction] or not IP.Ask then return end
+    local pl = t.totemPlace
+    local shown = IP.Ask(t.name .. ": your ritual totem",
+        "Kernda takes ritual totems now - |cff33dd33+150|r each, once. She is in the middle of the tunnel.", {
+        { title = "Show me Kernda", sub = pl[1], fn = function() ns.Waypoint.Set(pl[2], pl[3], pl[4], "Kernda", true, 10) end },
+        { title = "Later", close = true, fn = function() end },
+    })
+    if shown then ns.cdb.repTotemAsked[t.faction] = true end
+end
+
 -- reached what you came for (Unfriendly with Timbermaw): go on, or more?
 local function RepReached(t)
     local key = t.dungeonKey
@@ -1479,12 +1804,45 @@ function IP.RepUpdate()
             readyParts[#readyParts + 1] = ("%d %s +%d (%s)"):format(times * ti.per, ti.name, times * ti.rep, ti.at)
         end
     end
+    -- ritual totems: count once you are (or get to) the standing Kernda
+    -- talks at
+    local totemRep, totemN = 0, 0
+    for _, tt in ipairs(t.totems or {}) do
+        local n = GetItemCount and (ns.Try(GetItemCount, tt.item, true) or 0) or 0
+        if n > 0 and not Q.IsCompleted(tt.quest) then totemRep, totemN = totemRep + tt.rep, totemN + 1 end
+    end
+    local function StandingAt(v)
+        local s0 = 1
+        for k = 1, 8 do if REP_AT[k] and v >= REP_AT[k] then s0 = k end end
+        return s0
+    end
+    local total = ready
+    if totemRep > 0 and t.totemAt and StandingAt(value + ready) >= t.totemAt then total = total + totemRep end
+    rep.after:SetValue((value + total - barMin) / math.max(1, barMax - barMin))
+    rep.after:SetShown(total > 0)
     local y, i = -76, 0
+    if total > 0 then
+        local endAt = StandingAt(value + total)
+        local txt
+        if endAt > standing then
+            txt = ("Hand in all: |cff33dd33+%d|r  ->  |cff33dd33%s|r %d / %d"):format(total, Q.STANDING[endAt] or "?",
+                value + total - REP_AT[endAt], (REP_AT[endAt + 1] or REP_AT[endAt]) - REP_AT[endAt])
+        else
+            txt = ("Hand in all: |cff33dd33+%d|r  ->  %d / %d"):format(total, value + total - barMin, barMax - barMin)
+        end
+        rep.sum:SetText(txt); rep.sum:Show()
+        y = y - 14
+        -- enough to reach the next standing: say so, once for it
+        if endAt > standing then IP.RepLevelAsk(t, endAt, total) end
+    else rep.sum:SetText(""); rep.sum:Hide() end
+    -- (safe through the tunnel: a small green mark, not a line of its own)
+    rep.safeTag:ClearAllPoints(); rep.safeTag:SetPoint("TOPRIGHT", -16, -73)
+    rep.safeTag:SetText((t.safeAt and standing >= t.safeAt) and ("|cff33dd33" .. (t.safeTag or "Safe in the tunnel") .. "|r") or "")
+    if t.safeAt and standing >= t.safeAt and total == 0 then y = y - 14 end
+    if totemN > 0 and t.totemAt and standing >= t.totemAt then IP.RepTotemAsk(t) end
+    local pace = IP.RepPace(t.faction)
     -- (reached the standing that is what you came for)
-    if t.safeAt and standing >= t.safeAt then
-        rep.safe:SetText("|cff33dd33" .. t.safeText .. "|r")
-        rep.safe:ClearAllPoints(); rep.safe:SetPoint("TOPLEFT", 16, y)
-        rep.safe:Show()
+    if false then
         y = y - 18
     else rep.safe:Hide() end
     for _, target in ipairs(t.show) do
@@ -1500,54 +1858,180 @@ function IP.RepUpdate()
             r.left:SetText(ready > 0 and (after <= 0 and "|cff33dd33ready|r" or tostring(after)) or tostring(left))
             r.left:ClearAllPoints(); r.left:SetPoint("TOPRIGHT", -80, y)
             local need = math.max(0, left - ready)
-            r.kills:SetText((t.perKill and need > 0) and ("%d kills"):format(math.ceil(need / t.perKill)) or "")
+            -- (time at your pace; kills with the drops counted - else the
+            -- plain rep per kill)
+            local perKill = (pace and pace.repKill and pace.repKill > 0) and pace.repKill or t.perKill
+            local txt = ""
+            if need > 0 and perKill then
+                txt = ("%d kills"):format(math.ceil(need / perKill))
+                if pace and pace.rate > 0 then txt = IP.RepClock(need / pace.rate) .. "  |cff9d9d9d-|r  " .. txt end
+            end
+            r.kills:SetText(txt)
+            r.left:ClearAllPoints(); r.left:SetPoint("TOPRIGHT", (pace and pace.rate > 0) and -150 or -80, y)
             r.kills:ClearAllPoints(); r.kills:SetPoint("TOPRIGHT", -16, y)
-            r.note:SetText(t.notes[target] or "")
-            r.note:ClearAllPoints(); r.note:SetPoint("TOPLEFT", 16, y - 13)
+            r.note:SetText("")
+            -- (what the standing gives: a tooltip on the row)
+            r.hit = r.hit or CreateFrame("Frame", nil, rep)
+            r.hit:ClearAllPoints(); r.hit:SetPoint("TOPLEFT", 16, y + 2); r.hit:SetPoint("TOPRIGHT", -16, y + 2); r.hit:SetHeight(15)
+            r.hit:EnableMouse(true)
+            r.hit.tipText = t.notes[target] and (Q.STANDING[target] .. ": " .. t.notes[target]) or nil
+            r.hit:SetScript("OnEnter", function(self)
+                if not self.tipText then return end
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetText(self.tipText, 1, 1, 1, 1, true); GameTooltip:Show()
+            end)
+            r.hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
             for _, f in pairs(r) do f:Show() end
-            y = y - ((t.notes[target] and 30) or 16)
+            y = y - 16
         end
     end
     for j = i + 1, #repRows do for _, f in pairs(repRows[j]) do f:Hide() end end
+    for j = i + 1, #repRows do for _, f in pairs(repRows[j]) do f:Hide() end end
     -- below: one heading per part, one line per thing (the same for any
     -- faction followed this way)
-    local lines = {}
     local GOLD, DIM, GREEN = "|cffe8b04a", "|cff9d9d9d", "|cff33dd33"
-    local function Head(txt) lines[#lines + 1] = (#lines > 0 and "\n" or "") .. GOLD .. txt .. "|r" end
-    local function Line(txt, right) lines[#lines + 1] = "  " .. txt .. (right and ("  " .. DIM .. right .. "|r") or "") end
-    if ready > 0 then
-        Head(("Ready to hand in  %s+%d|r"):format(GREEN, ready))
-        for _, p0 in ipairs(readyParts) do Line(p0) end
+    local me = ns.Geo.PlayerPos()
+    local function Nearest(places)
+        local best, bd
+        for _, pl in ipairs(places or {}) do
+            local p = ns.Geo.Pos({ map = pl[2], x = pl[3], y = pl[4] })
+            local dd = me and p and me.cont == p.cont and ns.Geo.Dist(me, p)
+            if not best or (dd and (not bd or dd < bd)) then best, bd = pl, dd end
+        end
+        return best
     end
-    local take = {}
-    for _, qv in ipairs(t.quests or {}) do
-        if not Q.IsCompleted(qv[1]) and Q.State(qv[1]) ~= 2 then take[#take + 1] = qv end
+    -- four parts, each folded to one line (what it holds, the rep in it, a
+    -- Go to the nearest place) - click to open it (remembered)
+    ns.cdb.repOpen = ns.cdb.repOpen or {}
+    local open = ns.cdb.repOpen
+    local rows = {}
+    local cur
+    local function Head(key, title, summary, right, place)
+        cur = key
+        rows[#rows + 1] = { head = key, text = ("%s%s %s|r  %s%s|r"):format(GOLD, open[key] and "-" or "+", title, DIM, summary or ""), right = right, place = place }
     end
-    if #take > 0 then
-        Head("Quests still to take")
-        for _, qv in ipairs(take) do
-            local d0 = t.dungeonKey and ns.dungeons[t.dungeonKey]
-            local later = ns.cdb.later and ns.cdb.later[qv[1]]
-            Line(("%s +%d"):format(ns.QuestTitle(qv[1], d0) or "?", qv[2]), later and "later" or (Q.State(qv[1]) == 1 and "in your log" or nil))
+    local function Row(txt, right, place, dim)
+        if not open[cur] then return end
+        rows[#rows + 1] = { text = (dim and DIM or "") .. txt .. (dim and "|r" or ""), right = right, place = place, sub = true }
+    end
+    local d0 = t.dungeonKey and ns.dungeons[t.dungeonKey]
+    local function StepPlace(q, kind)
+        for _, st in ipairs(d0 and d0.steps or {}) do
+            if st.quest == q and st.type == kind and st.map then return { st.where or ns.QuestTitle(q, d0) or "?", st.map, st.x, st.y } end
         end
     end
+    -- in your bags
     if t.turnIn and #t.turnIn > 0 then
-        Head("Hand-ins you can repeat")
+        local parts, bagRep, places = {}, 0, {}
         for _, ti in ipairs(t.turnIn) do
             local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
-            Line(("%s: +%d per %d"):format(ti.name, ti.rep, ti.per))
-            lines[#lines + 1] = ("    %syou have %d - hand in to %s|r"):format(DIM, n, ti.at)
+            if n > 0 then parts[#parts + 1] = ("%d %s"):format(n, (ti.short or ti.name):lower()) end
+            if n >= ti.per then
+                bagRep = bagRep + math.floor(n / ti.per) * ti.rep
+                for _, pl in ipairs(ti.places or {}) do places[#places + 1] = pl end
+            end
+        end
+        local totems = 0
+        for _, tt in ipairs(t.totems or {}) do
+            local n = GetItemCount and (ns.Try(GetItemCount, tt.item, true) or 0) or 0
+            if n > 0 and not Q.IsCompleted(tt.quest) then
+                totems = totems + 1
+                if standing >= (t.totemAt or 0) then bagRep = bagRep + tt.rep; places[#places + 1] = t.totemPlace end
+            end
+        end
+        if totems > 0 then parts[#parts + 1] = totems .. (totems > 1 and " totems" or " totem") end
+        Head("bags", "In your bags", #parts > 0 and table.concat(parts, ", ") or "nothing yet",
+            bagRep > 0 and (GREEN .. "+" .. bagRep .. "|r") or nil, Nearest(places))
+        for _, ti in ipairs(t.turnIn) do
+            local n = GetItemCount and (ns.Try(GetItemCount, ti.item, true) or 0) or 0
+            local times = math.floor(n / ti.per)
+            Row(("%s:  %s%d|r"):format(ti.name, n > 0 and "|cffffffff" or DIM, n), nil, times > 0 and Nearest(ti.places) or nil)
+            local more = ti.per - n % ti.per
+            Row(("  %s%d more for the next +%d - %s"):format(
+                times > 0 and (GREEN .. ("%d hand-in%s = +%d|r%s  -  "):format(times, times > 1 and "s" or "", times * ti.rep, DIM)) or "",
+                more, ti.rep, ti.at), nil, nil, true)
+        end
+        for _, tt in ipairs(t.totems or {}) do
+            local n = GetItemCount and (ns.Try(GetItemCount, tt.item, true) or 0) or 0
+            if n > 0 and not Q.IsCompleted(tt.quest) then
+                local can = standing >= (t.totemAt or 0)
+                Row(("%s:  |cffffffff1|r"):format(tt.name), nil, can and t.totemPlace or nil)
+                Row(can and ("  %s+%d|r%s - Kernda, in the middle of the tunnel"):format(GREEN, tt.rep, DIM)
+                    or ("  +%d at Kernda in the tunnel - once you are %s"):format(tt.rep, Q.STANDING[t.totemAt] or "?"), nil, nil, true)
+            end
         end
     end
-    local foot = table.concat(lines, "\n")
-    if i == 0 then foot = "Everything here is reached." end
-    rep.foot:SetText(foot)
-    rep.foot:ClearAllPoints(); rep.foot:SetPoint("TOPLEFT", 16, y - 4)
-    -- (the height once the text has wrapped: measured again a moment later)
-    local function Fit() rep:SetHeight(-y + 4 + rep.foot:GetStringHeight() + 22) end
-    Fit()
+    -- quests ready, and still to take
+    local readyQ, take = {}, {}
+    for _, qv in ipairs(t.quests or {}) do
+        if Q.State(qv[1]) == 2 then readyQ[#readyQ + 1] = qv
+        elseif not Q.IsCompleted(qv[1]) then take[#take + 1] = qv end
+    end
+    if #readyQ + #take > 0 then
+        local qRep, qPlace = 0, nil
+        for _, qv in ipairs(readyQ) do qRep = qRep + qv[2]; qPlace = qPlace or StepPlace(qv[1], "turnin") end
+        local sum = {}
+        if #readyQ > 0 then sum[#sum + 1] = #readyQ .. " ready" end
+        if #take > 0 then sum[#sum + 1] = #take .. " to take" end
+        Head("quests", "Quests", table.concat(sum, ", "), qRep > 0 and (GREEN .. "+" .. qRep .. "|r") or nil, qPlace)
+        for _, qv in ipairs(readyQ) do Row(ns.QuestTitle(qv[1], d0) or "?", GREEN .. "+" .. qv[2] .. "|r", StepPlace(qv[1], "turnin")) end
+        for _, qv in ipairs(take) do
+            local later = ns.cdb.later and ns.cdb.later[qv[1]]
+            Row(("%s +%d"):format(ns.QuestTitle(qv[1], d0) or "?", qv[2]),
+                later and (DIM .. "later|r") or (Q.State(qv[1]) == 1 and (DIM .. "in your log|r") or nil),
+                Q.State(qv[1]) == 0 and StepPlace(qv[1], "accept") or nil)
+        end
+    end
+    -- this session and the pace
+    local got, kills, items = IP.RepSession(t.faction)
+    do
+        local sum = ("+%d rep, %d kills"):format(got, kills)
+        if pace and pace.rate > 0 then sum = sum .. (", %d rep/min"):format(pace.rate * 60 + 0.5) end
+        Head("session", "This session", sum)
+        Row(("+%d rep   %d kills   %d %s"):format(got, kills, items, (t.turnIn and t.turnIn[1] and t.turnIn[1].short or "items"):lower()))
+        if pace and pace.rate > 0 then
+            Row(("%d rep/min - %d s per kill - %.1f rep per kill with drops"):format(pace.rate * 60 + 0.5, pace.perKill + 0.5, pace.repKill), nil, nil, true)
+            if pace.old then Row("(from last time - kill a few to measure now)", nil, nil, true)
+            elseif pace.paused then Row("(paused - the clock starts again at the next kill)", nil, nil, true) end
+        else
+            Row("Kill a few to measure your pace", nil, nil, true)
+        end
+        if t.killCapNote and standing >= t.killCapNote.at then Row(t.killCapNote.text, nil, nil, true) end
+    end
+    -- where to farm
+    if t.farm and #t.farm > 0 and i > 0 then
+        Head("farm", "Where to farm", #t.farm .. " places", nil, Nearest(t.farm))
+        for _, f in ipairs(t.farm) do Row(f[1], nil, f) end
+    end
+    -- lay them out
+    local yy = y - 6
+    local n = 0
+    for _, r in ipairs(rows) do
+        n = n + 1
+        local l = RepLine(n)
+        if r.head and n > 1 then yy = yy - 4 end
+        l.text:SetText(r.text)
+        l.text:ClearAllPoints(); l.text:SetPoint("TOPLEFT", r.sub and 24 or 16, yy)
+        l.text:SetWidth(r.sub and 196 or 188)
+        l.text:SetWordWrap(r.sub and true or false)
+        l.right:SetText(r.right or "")
+        l.right:ClearAllPoints(); l.right:SetPoint("TOPRIGHT", -52, yy)
+        l.go.place = r.place
+        l.go:ClearAllPoints(); l.go:SetPoint("TOPRIGHT", -18, yy + 2)
+        l.text:Show(); l.right:SetShown(r.right ~= nil); l.go:SetShown(r.place ~= nil)
+        -- (a part's line: click it to open or fold it)
+        l.hit.key = r.head
+        l.hit:ClearAllPoints(); l.hit:SetPoint("TOPLEFT", 12, yy + 2); l.hit:SetPoint("TOPRIGHT", -50, yy + 2)
+        l.hit:SetShown(r.head ~= nil)
+        yy = yy - math.max(15, (l.text:GetStringHeight() or 12) + 3)
+    end
+    for j = n + 1, #rep.lines do
+        local l = rep.lines[j]
+        l.text:Hide(); l.right:Hide(); l.go:Hide(); l.hit:Hide()
+    end
+    rep.foot:SetText(i == 0 and "Everything here is reached." or "")
+    rep.foot:ClearAllPoints(); rep.foot:SetPoint("TOPLEFT", 16, yy)
+    rep:SetHeight(-yy + (i == 0 and 32 or 20))
     rep:Show()
-    if C_Timer and C_Timer.After then C_Timer.After(0, Fit) end
 end
 
 
@@ -1791,11 +2275,19 @@ function IP.ShowWay(d, toChat)
     local way = d and ns.RUN_WAY and ns.RUN_WAY[d.key]
     if not way then ns.Print("no written way through %s yet.", d and d.name or "this place") return end
     local lines = {}
-    for i, l in ipairs(way) do lines[#lines + 1] = ("%d. %s"):format(i, l) end
-    IP.Ask("The way through " .. d.name, table.concat(lines, "\n") .. "\n\n|cff9d9d9dAgain: the Overview, or /dr way|r", {
+    for i, w in ipairs(way) do
+        if #lines > 0 then lines[#lines + 1] = "" end
+        lines[#lines + 1] = ("|cffffd200%d   %s|r"):format(i, w[1])
+        for _, l in ipairs(w[2]) do
+            lines[#lines + 1] = (w.warn and "     |cffff8040! " or "     |cffdddddd") .. l .. "|r"
+        end
+    end
+    IP.Ask("The way through " .. d.name, table.concat(lines, "\n") .. "\n\n|cff9d9d9dAgain: the \"The way\" button in the guide, or /dr way|r", {
         { title = "OK", close = true, fn = function() end },
     })
-    if toChat then for i, l in ipairs(way) do ns.Print("%d. %s", i, l) end end
+    if toChat then
+        for i, w in ipairs(way) do ns.Print("%d %s: %s", i, w[1], table.concat(w[2], " ")) end
+    end
 end
 
 function IP.RunTick()
@@ -1852,7 +2344,8 @@ local function OvRow(i)
     r.left:SetJustifyH("LEFT")
     r.left:SetWordWrap(false)
     r:SetScript("OnClick", function(self)
-        if self.way then IP.ShowWay(self.way)
+        if self.rep then if IsShiftKeyDown() then IP.RepShare() else ns.Guide.ToggleRep() end
+        elseif self.way then IP.ShowWay(self.way)
         elseif self.help then
             local q, d = self.help.q, self.help.d
             local title = ns.QuestTitle(q, d) or "?"
@@ -1994,7 +2487,7 @@ function IP.OverviewUpdate()
             r.left:SetPoint("RIGHT", r, "RIGHT", -(rw + 8), 0)
             r.left:SetText(left)
             r.run, r.open, r.choose, r.tip = opts.run, opts.open, opts.choose, opts.tip
-            r.help, r.way = opts.help, opts.way
+            r.help, r.way, r.rep = opts.help, opts.way, opts.rep
             if opts.help then r.tip = { "Do it now?", "Click if you have help (a group) for it - it comes into the plan now, with the rest of its chain." } end
             r:Show()
             y = y - 15
@@ -2119,6 +2612,15 @@ function IP.OverviewUpdate()
                 local side = ns.cdb.sideTrip and ns.cdb.sideTrip.key == e.d.key
                 Row("  " .. e.d.name .. (side and (" " .. GOLD .. "(side trip now)|r") or ""), nil,
                     ("%s%d - click to choose it|r"):format(GREY, e.inLog), { choose = e.d })
+            end
+        end
+        -- reputation you farm (Timbermaw): a line that opens the rep window
+        for _, rt in pairs(ns.REP_TRACK or {}) do
+            local st = ns.Quests.RepInfo(rt.faction)
+            if st and st < 8 then
+                y = y - 4
+                Row(GOLD .. "> " .. rt.name .. " rep|r", nil, GREY .. (ns.Quests.STANDING[st] or "") .. " - click|r",
+                    { rep = true, tip = { rt.name, "Where you stand, what you can hand in, and the time to the next standing. Shift-click: your standing into the chat." } })
             end
         end
         if #loose > 0 then
