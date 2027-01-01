@@ -943,6 +943,8 @@ end
 function IP.CheckAuto()
     if not next(autoTaken) then return end
     if not Following() then wipe(autoTaken) return end
+    -- (the guide closed - paused: quests taken now are your own business)
+    if not ns.cdb.guideShown then wipe(autoTaken) return end
     if InCombatLockdown() or (QuestFrame and QuestFrame:IsShown()) or (GossipFrame and GossipFrame:IsShown()) then return end
     local G = ns.Geo
     local me = G.PlayerPos()
@@ -1147,7 +1149,7 @@ function IP:Init()
     end
     ns:On("UPDATE_FACTION", function() ns.Safe("rep pace", IP.RepWatch); ns.Safe("rep window", IP.RepUpdate) end)
     -- things to buy for a quest, and where the auction houses really are
-    if C_Timer.NewTicker then C_Timer.NewTicker(3, function() ns.Safe("buy ask", IP.BuyTick) end) end
+    if C_Timer.NewTicker then C_Timer.NewTicker(3, function() ns.Safe("buy ask", IP.BuyTick); ns.Safe("split ask", IP.SplitTick) end) end
     ns:On("AUCTION_HOUSE_SHOW", function() ns.Safe("learn ah", function() IP.LearnBuyPlace("ah") end) end)
     ns:On("MAIL_SHOW", function() ns.Safe("learn mail", function() IP.LearnBuyPlace("mail") end) end)
     C_Timer.After(2, function() ns.Safe("buy places", IP.ApplyBuyPlaces) end)
@@ -1665,6 +1667,29 @@ function IP.ApplyBuyPlaces()
                 st.map, st.x, st.y, st.rough = p.map, p.x, p.y, nil
                 d._analysed = nil
             end
+        end
+    end
+end
+
+-- a run that goes now and leaves some quests for a second run: ask once
+-- (per dungeon and level) - go now, or wait for one run for all
+function IP.SplitTick()
+    if InCombatLockdown() or not IP.Ask or not ns.cdb.guideShown then return end
+    ns.cdb.splitAsked = ns.cdb.splitAsked or {}
+    for _, d in ipairs(ns.Planner.Selected()) do
+        local key = d._laterLevel and (d.key .. ":" .. d._laterLevel)
+        if key and not ns.cdb.splitAsked[key] then
+            local lvl = d._laterLevel
+            local shown = IP.Ask(("%s: %d quests ready now, %d open at level %d"):format(d.name, d._readyCount or 0, d._laterCount, lvl),
+                "Going in now leaves those for a second run later.", {
+                { title = "Go now", sub = ("the rest in a second run at %d"):format(lvl), close = true, fn = function() end },
+                { title = ("Wait for level %d"):format(lvl), sub = "one run for all", fn = function()
+                    ns.cdb.runWait = ns.cdb.runWait or {}
+                    ns.cdb.runWait[d.key] = lvl
+                    ns.Planner:Replan(); ns.RequestUpdate(0)
+                end },
+            })
+            if shown then ns.cdb.splitAsked[key] = true return end
         end
     end
 end
@@ -2206,6 +2231,8 @@ end
 -- hour per inn.
 local INN_NEAR, INN_SAVE, INN_AGAIN = 250, 180, 3600
 function IP.InnTick()
+    -- (housekeeping for the route: not while the guide is closed)
+    if not ns.cdb.guideShown then return end
     if InCombatLockdown() or (ask and ask:IsShown()) then return end
     if UnitOnTaxi and UnitOnTaxi("player") then return end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return end
@@ -2591,6 +2618,11 @@ function IP.OverviewUpdate()
                                     { indent = 24, help = { q = x.q, d = d } })
                             end
                         end
+                    end
+                    -- (quests that open later, for a second run)
+                    if d._laterLevel then
+                        Row(("%sLater, at level %d: %d quest%s - a second run|r"):format(GREY, d._laterLevel, d._laterCount, d._laterCount == 1 and "" or "s"),
+                            nil, nil, { indent = 12 })
                     end
                     if ns.RUN_WAY and ns.RUN_WAY[d.key] then
                         Row(GOLD .. "> The way through|r" .. GREY .. " - the order to take it in|r", nil, nil, { indent = 12, way = d })

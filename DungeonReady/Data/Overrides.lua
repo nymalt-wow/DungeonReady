@@ -646,6 +646,46 @@ function ns.ApplyOverrides()
             st.tip = "Keep him alive on the way."
         end
     end
+    -- Not this dungeon's to collect: The Challenge (the long Tier 0.5 line,
+    -- end-game, needs 58) and A Binding Contract (a Blacksmithing recipe
+    -- hand-in). Not on Wowhead's Forever list of BRD dungeon quests, and
+    -- not wanted in the guide (Bartur, January 2027)
+    -- Also end-game lines (Bartur, January 2027): the Ahn'Qiraj opening in
+    -- the Sunken Temple, Lord Valthalak / Anthion (Tier 0.5 - but Dead
+    -- Man's Plea stays: Wowhead lists it for Stratholme), the Shen'dralar
+    -- class books, Quel'Serrar and the Shen'dralar treasure in Dire Maul
+    local VALTH = { 8962, 8970, 8985 }
+    local NOT_HERE = {
+        -- (Ever After: came with the new Questie export, not on Wowhead's
+        -- Forever list for BRD)
+        BRD = { 9015, 7604, 82062 },
+        ST = { 8301, 8303, 8305, 8519, 8555, 8733 },
+        DIREMAUL = { 7462, 7498, 7499, 7500, 7501, 7502, 7503, 7504, 7505, 7506, 7508, 7877,
+                     8947, 8948, 8949, 8950, 8967, 8990, unpack(VALTH) },
+        SCHOLO = { 8969, 8992, unpack(VALTH) },
+        STRAT = { 8968, 8991, unpack(VALTH) },
+        UBRS = { 8966, 8989, 8995, unpack(VALTH) },
+    }
+    for key, qs in pairs(NOT_HERE) do
+        local d = ns.dungeons[key]
+        if d and d.steps then
+            local out = {}
+            for _, q in ipairs(qs) do out[q] = true end
+            for i = #d.steps, 1, -1 do
+                if out[d.steps[i].quest] then table.remove(d.steps, i) end
+            end
+            local plan = ns.GUIDE_PLAN and ns.GUIDE_PLAN[key]
+            if plan then for q in pairs(out) do plan[q] = nil end end
+        end
+    end
+    -- The Restless Souls (first part, from Alen at Light's Hope): only to find
+    -- Egan - done as soon as you have it. The second part (same name, from
+    -- Egan) is the one with the ghosts in Stratholme (Bartur, January 2027)
+    for _, st in ipairs(ns.dungeons.STRAT and ns.dungeons.STRAT.steps or {}) do
+        if st.quest == 5281 and st.type == "turnin" then
+            st.tip = "Nothing to do first - this part is only to find Egan (his hut in the north-west, near Terrordale). He gives you the second part, with the ghosts in Stratholme."
+        end
+    end
     for _, st in ipairs(ns.dungeons.ALCAZ and ns.dungeons.ALCAZ.steps or {}) do
         if st.quest == 95196 and (st.type == "do" or st.type == "turnin") then
             st.tip = "Sully walks out of the inn after Our Man in Theramore - meet him out by the graveyard, where the arrow points (63.5, 42.3). A Sully shows up in the inn again, but that one is not for this quest."

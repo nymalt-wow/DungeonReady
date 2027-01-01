@@ -351,7 +351,10 @@ function P.EarlyLock(q, d, level)
     local fights = false
     for _, s in ipairs(d.steps) do
         -- (a stop to buy something, or using an item at a place: no fight)
-        if s.quest == q and s.type == "do" and not s.noFight and not s.buyOpt then fights = true break end
+        -- (and a fight inside the dungeon is the group's: the dungeon is made
+        -- for its level range - The Fate of the Kingdom, a level 59 quest
+        -- you may take at 50: not held to 56, Bartur)
+        if s.quest == q and s.type == "do" and not s.noFight and not s.buyOpt and not s.inside then fights = true break end
     end
     local need = Q.RequiredLevel and Q.RequiredLevel(q)
     -- (you said you have help for it - Overview: only the level the game asks)
@@ -873,6 +876,30 @@ local function BuildRoute(dungeons, level)
                 end
             end
             if d._waitCount == 0 then d._waitLevel = nil end
+            -- (wait only when it is worth it: the level is close (1 more),
+            -- or a big part of the run waits (a third or more). Else go in
+            -- now, and what waits is a second run later - BRD with 14 ready
+            -- and 2 at 57, Bartur. "Wait" in the ask keeps one run.)
+            d._laterLevel, d._laterCount, d._readyCount = nil, 0, 0
+            if d._waitLevel then
+                local ready, seenR = 0, {}
+                for _, s in ipairs(d.steps) do
+                    local q = s.quest
+                    if q and s.inside and not seenR[q] and not locked[q] and d.mainQuests and d.mainQuests[q]
+                        and ns.StepVisible(s) and not Q.IsCompleted(q) and not Excluded(s) and not Optional(s) and not Dropped(q, d) then
+                        seenR[q] = true
+                        ready = ready + 1
+                    end
+                end
+                d._readyCount = ready
+                local close = d._waitLevel - level <= 1
+                local big = d._waitCount * 3 >= ready + d._waitCount
+                local keep = ns.cdb.runWait and ns.cdb.runWait[d.key] == d._waitLevel
+                if ready > 0 and not close and not big and not keep then
+                    d._laterLevel, d._laterCount = d._waitLevel, d._waitCount
+                    d._waitLevel, d._waitCount = nil, 0
+                end
+            end
         end
         local nth, heldBack = {}, {}
         for _, s in ipairs(d.steps) do
@@ -1202,6 +1229,10 @@ local function BuildRoute(dungeons, level)
     route = P.LoneStopNow(route, here, canon, inSet)
     route = P.CaveFirst(route, here)
     route = P.RunNowFirst(route)
+    -- (the run first - but what is right here and ready, hand-ins by the
+    -- flight master you landed at, still before you go: Incendius! at
+    -- Morgan's Vigil before going back into Blackrock Depths, Bartur)
+    if ns.cdb.runNow then route = P.BeforeLeaving(route, here, canon, inSet) end
     route = P.RunOfHere(route)
     route = P.Guard(route)
     P.MarkAlsoHere(route)
@@ -2806,7 +2837,30 @@ function P.Current()
         end
     end
     for i, e in ipairs(P.route) do
-        if not P.EntryDone(e) then return e, i end
+        if not P.EntryDone(e) then
+            -- (the next step takes you away, and a quest ready to hand in
+            -- is right here: that first - Incendius! to Jalinda Sprig at
+            -- Morgan's Vigil before going back into Blackrock Depths, Bartur)
+            local h, hi = P.ReadyHere(e)
+            if h then return h, hi end
+            return e, i
+        end
+    end
+end
+
+-- a quest ready to hand in, its NPC close by (HANDIN_HERE), while the step
+-- e is elsewhere (another zone, or far)
+local HANDIN_HERE = 120
+function P.ReadyHere(e)
+    local me = G.PlayerPos and G.PlayerPos()
+    if not me or P.CurrentInstance() then return end
+    local ep = e._pos or (e.map and G.Pos(e))
+    if e.type == "turnin" or (ep and not e.inside and ep.cont == me.cont and G.Dist(me, ep) <= LEAVE_FAR and G.ZoneAt(ep) == G.ZoneAt(me)) then return end
+    for i, n in ipairs(P.route) do
+        if n.type == "turnin" and not n.inside and n.quest and not P.EntryDone(n) and Q.State(n.quest, n.dungeon) == 2 then
+            local p = n._pos or (n.map and G.Pos(n))
+            if p and p.cont == me.cont and G.Dist(me, p) <= HANDIN_HERE then return n, i end
+        end
     end
 end
 

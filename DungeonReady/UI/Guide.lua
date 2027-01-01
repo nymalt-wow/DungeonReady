@@ -184,7 +184,9 @@ local function StepParts(e)
         sub = (sub or "") .. "\n|cffe8b04aAlso here:|r " .. table.concat(t, ", ")
     end
     -- (a hand-in or a quest to take inside the dungeon: before you leave)
-    if e and e.inside and (e.type == "turnin" or e.type == "accept") and not ns.Quests.StepDone(e) then
+    -- (only while you are in it - ported out, it is simply the next run)
+    if e and e.inside and (e.type == "turnin" or e.type == "accept") and not ns.Quests.StepDone(e)
+        and PL.CurrentInstance and PL.CurrentInstance() == e.dungeon then
         sub = (sub or "") .. "\n|cffff8040Before you leave the dungeon|r |cff9d9d9d- once you are out, it takes a new run.|r"
     end
     -- (a step only the dead can do)
@@ -755,7 +757,8 @@ function GD:Layout()
         frame.dIcon:SetTexture(active.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
         local inst = PL.CurrentInstance()
         local what = e and inst and e.type ~= "enter" and not e.inside and "Leaving the dungeon"
-            or e and e.inside and "In the dungeon" or (e and e.type == "enter" and "Ready to go in")
+            or e and e.inside and inst == e.dungeon and "In the dungeon"
+            or e and e.inside and "Going in" or (e and e.type == "enter" and "Ready to go in")
             or (e and e.phase == PL.AFTER and "Turning in") or "Collecting quests"
         if onSide then
             frame.banner:SetText(("Side trip: %s%s|r quests  |cff9d9d9d(lvl %s)|r"):format(UI.Hex(C.goldL), active.name, active.levels or "?"))
